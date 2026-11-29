@@ -2,12 +2,20 @@ import { createDataWorkspace, ownsDataWorkspaceRoute } from "./data-workspace.js
 import { createIncidentCenter } from "./incident-center.js";
 import { createSchedulePlanner } from "./schedule-planner.js";
 import { createMaintenanceWorkspace } from "./maintenance-workspace.js";
-import { l, t, date, number } from "./i18n.js";
+import { l, t, date, number, errorText } from "./i18n.js";
 import { icon } from "./icons.js";
 import { renderGisMapWorkspace } from './gis-map.js';
 import { openRuleEditor } from './rule-editor.js';
+import { connectionDiagram } from './topology-view.js';
+import { equipmentCatalog } from './equipment-labels.js';
+import { equipmentReviewCenter } from './equipment-review-center.js';
+import { vendorAlarmHistory } from './vendor-alarm-history.js';
+import { openScheduledPeriod, reportPlantLabels, schedulePeriodLabel, schedulePlantList } from './report-schedules.js';
+import { commandDiff, planCurrent, planDeadline } from './command-review.js';
 
-export const maintenanceSections = new Set(["health", "jobs", "work_orders", "plans", "service-calendar", "maintenance_plan", "firmware", "firmware_request"]);
+export const reportSections = new Set(['center', 'station-report', 'inverter-report', 'analytics', 'comparison', 'tariff', 'report-schedules']);
+
+export const maintenanceSections = new Set(["health", "pv-review", "battery-review", "service", "jobs", "work_orders", "plans", "service-calendar", "maintenance_plan", "firmware", "firmware_request"]);
 
 // Reuses the shell, authentication, dialogs and site scope of the main workspace.
 export function createWorkbench(ui) {
@@ -48,7 +56,6 @@ export function createWorkbench(ui) {
     deviceDetail,
     toast,
     go,
-    scheduleForm,
   } = ui;
   const technical = () =>
     ["Installer", "Senior Engineer"].includes(state.me.user.role);
@@ -61,10 +68,17 @@ export function createWorkbench(ui) {
           r.site_id === state.site ||
           r.site_ids?.includes(state.site)),
     );
-  const deviceName = (id) =>
-    state.fleet.devices.find((d) => d.id === id)?.name ||
-    state.fleet.devices.find((d) => d.id === id)?.vendor_id ||
-    id;
+  const equipment = () => equipmentCatalog(state.fleet.devices, state.fleet.sites);
+  const deviceName = (id) => equipment().find(row => row.device.id === id)?.label || id;
+  const rolloutStatus = value => {
+    const known = ['DRAFT','PREVIEWED','CANARY_VERIFIED','CANARY_RUNNING','RUNNING',
+      'NEEDS_REVIEW','CANCELLED_UNSENT_ONLY','NOT_PREVIEWED','BLOCKED','READY',
+      'CREATED','VALIDATING','SENDING','ACCEPTED','WAITING_DEVICE','VERIFYING','VERIFIED',
+      'FAILED','TIMEOUT','UNSUPPORTED','CANCELLED'];
+    const key = known.includes(value) ? value : 'UNKNOWN';
+    return badge(t(key), key === 'VERIFIED' ? 'good' :
+      ['FAILED','TIMEOUT','BLOCKED','NEEDS_REVIEW'].includes(key) ? 'warn' : '');
+  };
   const labels = () => ({
     customer: l("Khách hàng", "Customers"),
     topology: l("Sơ đồ thiết bị", "Device topology"),
@@ -76,8 +90,19 @@ export function createWorkbench(ui) {
     notification_policy: l("Chính sách thông báo", "Notification policies"),
     document: l("Tài liệu", "Documents"),
   });
-  const sections = (page) => page === "incidents" && maintenanceSections.has(state.section) ? [
+  const sections = (page) => page === 'reports' && reportSections.has(state.section) ? [
+    ['center', l('Trung tâm báo cáo', 'Report center')],
+    ['station-report', l('Báo cáo trạm', 'Station report')],
+    ['inverter-report', l('Báo cáo biến tần', 'Inverter report')],
+    ['analytics', l('Phân tích & xuất', 'Analysis & export')],
+    ['comparison', l('So sánh dữ liệu', 'Data comparison')],
+    ['report-schedules', l('Lịch báo cáo','Report schedules')],
+    ['tariff', labels().tariff],
+  ] : page === "incidents" && maintenanceSections.has(state.section) ? [
     ["health", l("Sức khỏe hệ thống", "System health")],
+    ["pv-review", l("Chẩn đoán PV", "PV diagnostics")],
+    ["battery-review", l("Kiểm tra pin", "Battery inspection")],
+    ["service", l("Trung tâm dịch vụ", "Service center")],
     ["jobs", l("Phiếu công tác", "Work orders")],
     ["plans", l("Kế hoạch định kỳ", "Maintenance plans")],
     ["firmware", l("Firmware & OTA", "Firmware & OTA")],
@@ -108,6 +133,7 @@ export function createWorkbench(ui) {
       ],
       incidents: [
         ["main", l("Trung tâm cảnh báo", "Incident center")],
+        ["vendor-alarms", l("Báo động từ hãng", "Vendor alarm history")],
         ["records", l("Công việc & hồ sơ", "Work orders & records")],
         ["playbooks", l("Hướng dẫn xử lý", "Playbooks")],
         ["sla", l("Chính sách SLA", "SLA policies")],
@@ -143,10 +169,10 @@ export function createWorkbench(ui) {
     const accountPage =
       page === "settings" &&
       key === "main" &&
-      ["", "connections", "vendors", "users", "site_config", "device_onboarding", "security", "evidence"].includes(state.tab);
+      ["", "connections", "vendors", "users", "site_config", "device_onboarding", "security", "maps", "evidence"].includes(state.tab);
     const root = div(
       "stack",
-      accountPage || (key === "main" && (["plants", "devices"].includes(page) || (page === "overview" && state.site) || (page === 'operations' && state.tab === 'journal')))
+      !options.length || accountPage || (page === 'plants' && key === 'map') || (key === "main" && (["plants", "devices"].includes(page) || (page === "overview" && state.site) || (page === 'operations' && state.tab === 'journal')))
         ? null : tabs(options, key, setSection),
     );
     if (key === "main") {
@@ -164,6 +190,12 @@ export function createWorkbench(ui) {
         content.querySelector('.rule-reference-layout').after(tools);
       } else if (tools) root.append(tools);
       root.append(content);
+    } else if (page === 'incidents' && key === 'vendor-alarms') {
+      root.append(div('stack vendor-alarm-workspace',
+        div('review-intro', div('review-intro-icon',icon('bell')), div('review-intro-copy',
+          e('h2',l('Báo động từ hãng','Vendor alarm history')),
+          p(l('Tra lịch sử theo thiết bị, ngày và trạng thái.', 'Look up alarms by equipment, date and status.')))),
+        div('review-detail',vendorAlarmHistory(ui))));
     } else if (page === "incidents" && key === "records") {
       root.append(await base());
     } else if (page === "incidents" && key === "playbooks") {
@@ -172,6 +204,8 @@ export function createWorkbench(ui) {
       root.append(await incidentCenter.policies());
     } else if (page === "incidents" && key === "health") {
       root.append(await maintenanceWorkspace.health());
+    } else if (page === 'incidents' && ['pv-review','battery-review','service'].includes(key)) {
+      root.append(equipmentReviewCenter(ui, {'pv-review':'pv','battery-review':'battery',service:'service'}[key]));
     } else if (page === "incidents" && (key === "jobs" || key === "work_orders")) {
       root.append(await maintenanceWorkspace.jobs());
     } else if (page === "incidents" && (key === "plans" || key === "maintenance_plan" || key === "service-calendar")) {
@@ -204,8 +238,8 @@ export function createWorkbench(ui) {
     else if (key === "rollouts") root.append(rolloutsView());
     else if (key === "schedule-plans") root.append(await schedulePlanner.view());
     else if (key === "handover") root.append(await handoverView());
-    else if (key === "analytics") root.append(await base());
-    else if (key === "inbox") root.append(inboxView());
+    else if (reportSections.has(key) && key !== 'tariff') root.append(await base());
+    else if (key === "inbox") root.append(await inboxView());
     return root;
   }
   function schemas() {
@@ -1165,99 +1199,10 @@ export function createWorkbench(ui) {
     return root;
   }
   function topologyDiagram(row) {
-    const ids = [...new Set(row.edges.flatMap((r) => [r.source, r.target]))];
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", `0 0 760 ${Math.max(300, ids.length * 75)}`);
-    svg.classList.add("topology-svg");
-    svg.setAttribute("role", "img");
-    svg.setAttribute(
-      "aria-label",
-      l("Sơ đồ thiết bị đã khai báo", "Recorded equipment topology"),
-    );
-    const node = (tag, attrs, text = "") => {
-      const n = document.createElementNS(svg.namespaceURI, tag);
-      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
-      n.textContent = text;
-      svg.append(n);
-      return n;
-    };
-    const points = Object.fromEntries(
-      ids.map((id, i) => [
-        id,
-        { x: i % 2 ? 475 : 35, y: 30 + Math.floor(i / 2) * 130 },
-      ]),
-    );
-    for (const edge of row.edges) {
-      const a = points[edge.source],
-        b = points[edge.target];
-      node("path", {
-        d: `M${a.x + 125},${a.y + 65} L${b.x + 125},${b.y + 32}`,
-        fill: "none",
-        stroke: edge.connection === "DC" ? "#2dac68" : "#526cff",
-        "stroke-width": 2,
-      });
-      node(
-        "text",
-        {
-          x: (a.x + b.x) / 2 + 130,
-          y: (a.y + b.y) / 2 + 55,
-          fill: "#5c6e87",
-          "font-size": 11,
-        },
-        edge.connection,
-      );
-    }
-    for (const id of ids) {
-      const { x, y } = points[id];
-      const dev = state.fleet.devices.find((d) => d.id === id);
-      const devType = (dev?.type || '').toUpperCase();
-      const accent = devType.includes('INV') ? '#3b82f6' :
-                     devType.includes('BAT') ? '#8b5cf6' :
-                     devType.includes('PV') || devType.includes('SOLAR') ? '#10b981' :
-                     devType.includes('MET') || devType.includes('GRID') ? '#f59e0b' : '#64748b';
-      node("rect", {
-        x,
-        y,
-        width: 250,
-        height: 68,
-        rx: 10,
-        fill: "var(--surface)",
-        stroke: "var(--line)",
-        "stroke-width": 1.5,
-      });
-      node("rect", {
-        x,
-        y,
-        width: 6,
-        height: 68,
-        rx: 3,
-        fill: accent,
-      });
-      const n = node(
-        "text",
-        {
-          x: x + 16,
-          y: y + 27,
-          fill: "var(--text)",
-          "font-size": 13,
-          "font-weight": "700",
-          tabindex: 0,
-          role: "button",
-          "aria-label": deviceName(id),
-        },
-        deviceName(id).slice(0, 26),
-      );
-      n.onclick = () => deviceDetail(id);
-      n.onkeydown = (ev) => {
-        if (ev.key === "Enter") deviceDetail(id);
-      };
-      node(
-        "text",
-        { x: x + 16, y: y + 49, fill: "var(--muted)", "font-size": 11 },
-        `${dev?.type || "DEVICE"} · ${dev?.status || "UNKNOWN"}`,
-      );
-    }
-    return svg;
+    const byId = new Map(state.fleet.devices
+      .filter(device => device.site_id === row.site_id && !device.archived)
+      .map(device => [device.id, device]));
+    return connectionDiagram(ui, null, row.edges || [], byId, deviceDetail);
   }
   function requireSite() {
     const pick = siteSelect();
@@ -1526,11 +1471,11 @@ export function createWorkbench(ui) {
     f.finish(field(t("name"), name), field(t("plants"), site), list);
     showDialog(l("Đăng ký Local Agent", "Enroll Local Agent"), f);
   }
-  function inboxView() {
+  async function inboxView() {
     const data = rows("notification").sort((a, b) =>
       b.created_at.localeCompare(a.created_at),
     );
-    return card(
+    const notifications = card(
       l("Thông báo vận hành", "Operational notifications"),
       data.length
         ? table(
@@ -1559,66 +1504,25 @@ export function createWorkbench(ui) {
             ),
           ),
     );
+    const review = div('stack attention-report-reviews');
+    try {
+      const {schedules} = await api('/reports/report-schedules');
+      const due = schedules.filter(schedule => schedule.due && (!state.site || schedule.site_ids.includes(state.site)));
+      if (!due.length) return notifications;
+      const labels = reportPlantLabels(state.fleet.sites);
+      for (const schedule of due) {
+        review.append(div('attention-report-review',
+          div('stack-tight',e('strong',schedule.name),
+            e('small',schedulePeriodLabel(schedule.period) + ' · ' + schedule.timezone, 'muted'),
+            schedulePlantList(ui,schedule.site_ids,labels)),
+          btn(l('Mở kỳ báo cáo','Open report period'),() => openScheduledPeriod(ui,schedule),'secondary')));
+      }
+    } catch {
+      return notifications;
+    }
+    return div('stack',card(l('Báo cáo đến kỳ xem','Reports ready to review'),review),notifications);
   }
   async function operationsTools() {
-    if (state.tab === "schedules" && (state.ops.schedule || []).some(s=>!state.site||s.site_id===state.site))
-      return card(
-        l("Chỉnh sửa lịch đã lưu", "Edit a saved schedule"),
-        ...(state.ops.schedule || [])
-          .filter((s) => !state.site || s.site_id === state.site)
-          .map((r) =>
-            div(
-              "row between",
-              e("b", r.name),
-              div(
-                "row",
-                operator()
-                  ? btn(l("Sửa lịch", "Edit schedule"), () => scheduleForm(r))
-                  : null,
-                btn(l("Xem phiên bản", "Versions"), async () => {
-                  const v = await api(`/schedules/${r.id}/versions`);
-                  showDialog(
-                    r.name,
-                    table(
-                      [
-                        l("Phiên bản", "Revision"),
-                        l("Số khung", "Slots"),
-                        t("status"),
-                      ],
-                      v.map((x) => [x.revision || 1, x.slots.length, x.state]),
-                    ),
-                  );
-                }),
-                btn(l("Lịch hôm nay", "Today’s timeline"), async () => {
-                  const today = new Intl.DateTimeFormat("en-CA", {
-                    timeZone: r.timezone,
-                    year: "numeric",
-                    month: "2-digit",
-                    day: "2-digit",
-                  }).format(new Date());
-                  const data = await api(
-                    `/schedules/${r.id}/timeline?day=${today}`,
-                  );
-                  showDialog(
-                    r.name,
-                    table(
-                      [
-                        l("Bắt đầu", "Start"),
-                        l("Kết thúc", "End"),
-                        l("Chế độ", "Mode"),
-                      ],
-                      data.slots.map((s) => [
-                        date(s.start_at),
-                        date(s.end_at),
-                        t(s.mode),
-                      ]),
-                    ),
-                  );
-                }),
-              ),
-            ),
-          ),
-      );
     if (state.tab === "rules")
       return card(
         l("Theo dõi quy tắc tự động", "Automatic rule monitoring"),
@@ -1727,7 +1631,7 @@ export function createWorkbench(ui) {
     }
     root.append(card(l('Các đợt triển khai','Rollouts'),table(
       [t('name'),l('Số thiết bị','Targets'),t('status'),l('Thời gian','Created'),t('details')],
-      rows('rollout').map(r=>[r.name,r.targets.length,t(r.state),date(r.created_at),btn(t('details'),()=>rolloutDetail(r))]))));
+      rows('rollout').map(r=>[r.name,r.targets.length,rolloutStatus(r.state),date(r.created_at),btn(t('details'),()=>rolloutDetail(r))]))));
     return root;
   }
   function rolloutForm(host) {
@@ -1736,7 +1640,8 @@ export function createWorkbench(ui) {
     const intent=select([['',l('Chọn thay đổi cần thực hiện','Choose a setting')],...intents.map(v=>[v,t(v)])],'');
     const value=input('number','');value.step='any';value.min='0';
     name.required=true;name.maxLength=160;note.maxLength=2000;intent.required=true;
-    const choices=devices().map(d=>({d,box:input('checkbox')}));
+    const scopedIds=new Set(devices().map(d=>d.id));
+    const choices=equipment().filter(row=>scopedIds.has(row.device.id)).map(row=>({row,d:row.device,box:input('checkbox')}));
     const list=div('rollout-target-list'),summary=div('stack'),count=e('b');
     const valueField=field(l('Giá trị theo hồ sơ thiết bị','Value in device profile units'),value);
     const guidance=p('','field-help');
@@ -1749,14 +1654,24 @@ export function createWorkbench(ui) {
         fact(l('Thay đổi','Setting'),intent.value?t(intent.value):'—'),
         fact(l('Giá trị','Value'),booleanIntent()?t(intent.value):value.value||'—'),
         fact(l('Thiết bị đã chọn','Selected targets'),String(selected.length)),
-        ...selected.map(({d})=>div('rollout-selected',icon('device'),e('span',deviceName(d.id)),e('small',siteName(d.site_id),'muted'))),
+        ...selected.map(({row})=>div('rollout-selected',icon('device'),e('span',row.label),e('small',row.site,'muted'))),
         p(l('Chưa đánh giá tương thích. Kết quả xem trước sẽ nêu phạm vi, đơn vị, quyền và thiết bị bị chặn.','Compatibility has not been assessed. Preview will identify ranges, units, permissions and blocked targets.'),'field-help'));
     };
     const drawList=()=>{
-      list.replaceChildren(...choices.filter(({d})=>(deviceName(d.id)+' '+siteName(d.site_id)+' '+d.identity.vendor).toLocaleLowerCase().includes(search.value.toLocaleLowerCase())).map(({d,box})=>{
-        const label=add(e('label','','rollout-target'),box,div('stack gap-none',e('b',deviceName(d.id)),e('small',siteName(d.site_id)+' · '+d.identity.vendor,'muted')));
-        box.onchange=drawSummary;return label;
-      }));
+      list.replaceChildren();
+      let currentGroup;
+      for(const {row,d,box} of choices.filter(({row})=>row.search.includes(search.value.trim().toLocaleLowerCase()))){
+        const group=JSON.stringify([d.site_id,row.group]);
+        if(group!==currentGroup){
+          list.append(e('h4',row.site+' · '+row.groupLabel,'equipment-group-heading'));
+          currentGroup=group;
+        }
+        box.setAttribute('aria-label',row.label+' · '+row.site);
+        const label=add(e('label','','rollout-target'),box,div('stack gap-none',e('b',row.title),
+          e('small',l('Mã: ','Serial: ')+(row.serial||'—'),'equipment-serial'),e('small',row.vendor,'muted')));
+        label.dataset.deviceId=d.id;
+        box.onchange=drawSummary;list.append(label);
+      }
       if(!list.children.length)list.append(p(l('Không có thiết bị phù hợp trong phạm vi này.','No matching equipment in this scope.'),'empty-state'));
     };
     intent.onchange=()=>{
@@ -1775,7 +1690,9 @@ export function createWorkbench(ui) {
       await refresh();rolloutDetail(result);
     },l('Lưu bản nháp và xem xét','Save draft for review'));
     f.finish(div('rollout-editor-grid',
-      card(l('1. Chọn thiết bị','1. Select equipment'),div('card-head',count),field(l('Tìm thiết bị trong phạm vi','Find equipment in scope'),search),list),
+      card(l('1. Chọn thiết bị','1. Select equipment'),div('card-head',count),field(l('Tìm thiết bị trong phạm vi','Find equipment in scope'),search),
+        p(l('Nhóm theo nhà máy và loại thiết bị. Khi chưa có tên, số thứ tự là nhãn hiển thị theo mã, không phải số thứ tự hãng.',
+          'Grouped by plant and equipment type. Unnamed devices are numbered by serial for display, not by vendor numbering.'),'field-help'),list),
       card(l('2. Cấu hình cần thay đổi','2. Draft configuration'),field(l('Tên đợt triển khai','Rollout name'),name),field(l('Thay đổi','Setting'),intent),valueField,guidance,field(l('Ghi chú triển khai','Deployment note'),note)),
       card(l('3. Kiểm tra bản nháp','3. Review draft'),summary)));
     f.classList.add('rollout-editor');
@@ -1785,46 +1702,67 @@ export function createWorkbench(ui) {
   }
   async function rolloutDetail(row) {
     const root = div(
-      "stack",
-      fact(t("status"), row.state),
+      "stack rollout-review",
+      div('row', e('strong', t('status')), rolloutStatus(row.state)),
       p(row.note || ""),
-      table(
-        [
-          l("Thiết bị", "Device"),
-          l("Mục tiêu", "Intent"),
-          t("status"),
-          l("Lý do", "Reason"),
-        ],
-        row.targets.map((tg) => [
-          deviceName(tg.device_id),
-          t(tg.intent),
-          tg.status,
-          tg.reason || "—",
-        ]),
-      ),
     );
-    for (const target of row.targets.filter((t) => t.plan))
-      root.append(
-        card(
-          deviceName(target.device_id),
-          table(
-            [l("Thông số", "Field"), l("Trước", "Before"), l("Sau", "After")],
-            Object.entries(target.plan.expected).map(([k, v]) => [
-              k,
-              JSON.stringify(target.plan.previous[k]),
-              JSON.stringify(v),
-            ]),
-          ),
+    const known = new Map(equipment().map(item => [item.device.id, item]));
+    const targets = div('stack rollout-review-targets');
+    targets.setAttribute('role', 'list');
+    targets.setAttribute('aria-label', l('Thiết bị triển khai', 'Rollout targets'));
+    for (const target of row.targets) {
+      const item = known.get(target.device_id);
+      const name = e('h3', item?.title || deviceName(target.device_id));
+      name.title = name.textContent;
+      const entry = e('article', '', 'rollout-review-target stack');
+      entry.setAttribute('role', 'listitem');
+      entry.append(div('rollout-review-target-heading', name, rolloutStatus(target.status)),
+        e('p', t(target.intent), 'muted small'));
+      if (item?.serial) entry.append(e('small', l('Mã: ', 'Serial: ') + item.serial, 'equipment-serial muted'));
+      if (target.reason) {
+        const details = e('details', '', 'rollout-review-reason small');
+        details.append(e('summary', l('Xem lý do', 'View reason')), p(errorText(target.reason)));
+        entry.append(details);
+      }
+      if (target.plan) entry.append(
+          commandDiff({div, table, raw}, target.plan),
           fact(
             l("Hết hạn xem trước", "Preview expires"),
             date(target.plan.expires_at),
           ),
-        ),
       );
+      targets.append(entry);
+    }
+    root.append(targets);
+    const context = () => JSON.stringify([state.me?.user?.id, state.site, state.page, state.section, state.tab, state.epoch]);
+    const location = () => JSON.stringify([state.me?.user?.id, state.site, state.page, state.section, state.tab]);
+    const origin = location();
+    const opening = context();
+    const active = () => root.isConnected && context() === opening && root.closest('dialog')?.open;
+    const present = async result => {
+      if (!active()) return;
+      const rows = work().rollout || [];
+      const index = rows.findIndex(item => item.id === row.id);
+      if (index >= 0) rows[index] = result;
+      const epoch = state.epoch;
+      await render();
+      if (root.isConnected && root.closest('dialog')?.open && origin === location() && state.epoch === epoch + 1)
+        rolloutDetail(result);
+    };
+    const applyResult = async action => {
+      if (!active()) return;
+      const result = await action();
+      if (!active()) return;
+      // Keep the response local to its original dialog/context. A later refresh
+      // reads the authoritative stored wave; no stale response opens a new view.
+      if (result) await present(result);
+    };
     const reload = async () => {
-      await refresh();
-      const current = work().rollout.find((r) => r.id === row.id);
-      if (current) rolloutDetail(current);
+      if (!active()) return;
+      const data = await api('/workbench');
+      if (!active()) return;
+      const current = data.rollout?.find(item => item.id === row.id);
+      if (current) await present(current);
     };
     root.append(btn(l("Cập nhật kết quả", "Refresh results"), reload));
     if (operator() && row.owner_id === state.me.user.id) {
@@ -1832,17 +1770,15 @@ export function createWorkbench(ui) {
         root.append(
           btn(
             l("Đọc hiện tại & xem trước", "Read current settings & preview"),
-            async () =>
-              rolloutDetail(await api(`/rollouts/${row.id}/preview`, {})),
+            () => applyResult(() => api(`/rollouts/${row.id}/preview`, {})),
             "primary",
           ),
         );
+      const pending = row.targets.filter(target => !target.command_id);
       if (
         ["PREVIEWED", "CANARY_VERIFIED"].includes(row.state) &&
         row.digest &&
-        row.targets
-          .filter((t) => !t.command_id)
-          .every((t) => t.status === "READY")
+        pending.length && pending.every(target => target.status === 'READY')
       ) {
         const checked = input("checkbox"),
           button = btn(
@@ -1850,19 +1786,26 @@ export function createWorkbench(ui) {
               ? l("Gửi tới thiết bị đầu tiên", "Send canary")
               : l("Triển khai phần còn lại", "Release remaining targets"),
             async () => {
-              if (!checked.checked) return;
-              const result = await api(`/rollouts/${row.id}/confirm`, {
+              if (state.me?.writes_enabled !== true) throw new Error(errorText('controller_is_read_only'));
+              if (!checked.checked || !pending.every(target => planCurrent(target.plan))) return;
+              button.remove(); checked.disabled = true; deadline.remove();
+              await applyResult(() => api(`/rollouts/${row.id}/confirm`, {
                 digest: row.digest,
                 stage: row.state === "PREVIEWED" ? "canary" : "remaining",
-              });
-              await refresh();
-              rolloutDetail(result);
+              }));
             },
             "primary",
           );
         button.disabled = true;
-        checked.onchange = () => (button.disabled = !checked.checked);
+        checked.onchange = () => (button.disabled = state.me?.writes_enabled !== true ||
+          !checked.checked || !pending.every(target => planCurrent(target.plan)));
+        const deadline = planDeadline(pending.map(target => target.plan), current => {
+          button.disabled = state.me?.writes_enabled !== true || !current || !checked.checked;
+          if (!current) { checked.checked = false; checked.disabled = true; }
+        });
         root.append(
+          state.me?.writes_enabled !== true ? div('control-readonly-state', icon('lock'),
+            e('span', l('Chỉ xem trước · gửi lệnh đang tắt', 'Preview only · sending is disabled'))) : null,
           add(
             e("label", "", "check"),
             checked,
@@ -1874,15 +1817,13 @@ export function createWorkbench(ui) {
               ),
             ),
           ),
-          button,
+          button, deadline,
         );
       }
       if (!["VERIFIED", "CANCELLED_UNSENT_ONLY"].includes(row.state))
         root.append(
           btn(l("Dừng phần chưa gửi", "Cancel unsent targets"), async () => {
-            const result = await api(`/rollouts/${row.id}/cancel`, {});
-            await refresh();
-            rolloutDetail(result);
+            await applyResult(() => api(`/rollouts/${row.id}/cancel`, {}));
           }),
         );
     }

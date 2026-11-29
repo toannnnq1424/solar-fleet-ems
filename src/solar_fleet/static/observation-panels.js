@@ -11,6 +11,14 @@ export function observationPanels(ui,channels,eligible,native){
     {id:'latency',title:l('Độ trễ truyền thông','Communication latency'),units:['ms'],hint:l('Chỉ dùng số đo độ trễ đã ghi nhận. Không lấy khoảng cách giữa hai mẫu để giả làm độ trễ.','Use recorded latency observations only. Time between samples is not a latency measurement.')},
   ];
   for(const definition of definitions){
+    if (!channels.length) {
+      const panel = card(definition.title, p(l('Chưa có lịch sử đo đủ thời gian cho vùng xem này.',
+        'No timestamped measurement history for this view.'), 'field-help'));
+      panel.dataset.observationPanel = definition.id;
+      panel.classList.add('observation-unavailable');
+      root.append(panel);
+      continue;
+    }
     const unit=select(definition.units.map(v=>[v,v]),definition.units[0]),pick=select([['',l('Chọn kênh đã xác định','Choose an identified channel')]],''),compare=select([['',l('Không so sánh','No comparison')]],'');
     const plot=div('device-mini-plot'),note=p('','field-help');
     const label=s=>t(s.metric)+' · '+s.unit+' · '+t(s.source||'UNKNOWN')+' · '+(s.binding_id||'—')+' · '+(s.device_id||'—');

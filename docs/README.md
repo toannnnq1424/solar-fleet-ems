@@ -1,13 +1,24 @@
+[Kiểm kê SVE Monitoring và kế hoạch tích hợp](sve-monitoring-integration-plan-vi.md) · 11/11/2026, gồm Remote Setting, dữ liệu lịch sử, UI và yêu cầu quyền hãng.
+
 # Tài liệu Solar Fleet EMS — Toàn diện Kiến trúc & Hiện trạng Kỹ thuật
 
-[README dự án](../README.md) · [Trạng thái code](implementation-status.md) · [Bao phủ 26 mockup và LOC](mockup-coverage.md) · [Kiểm thử](validation.md) · [Quy trình nghiệm thu 6 bài test](hardware-acceptance.md) · [Phân tích LOC](loc-estimation-and-product-gap-analysis.md)
+[README dự án](../README.md) · [Trạng thái code](implementation-status.md) · [Bao phủ 26 mockup và LOC](mockup-coverage.md) · [Kiểm thử](validation.md) · [Đề cương nghiệm thu thực địa](hardware-acceptance.md) · [Phân tích LOC](loc-estimation-and-product-gap-analysis.md)
 
-Cập nhật **01/10/2026**. Mục lục này phản ánh toàn diện hiện trạng mã nguồn thực tế sau đợt nâng cấp tầng Vendor-Native chuyên sâu, thuật toán EMS tối ưu mô hình pin LFP, Local Daemon tự phục hồi và giao diện công nghiệp Cyber-Energy không emoji.
+Cập nhật **28/10/2026**. Trạng thái hiện hành nằm ở
+[checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint),
+[đối chiếu từng thao tác SEMS+](semsplus-feature-gap-audit-2026-10-28.md) và
+[phạm vi control cloud còn thiếu bằng chứng](evidence/goodwe-cloud-control-delta-2026-10-28.md).
+Các báo cáo cũ bên dưới giữ lịch sử, không thay cho kết quả nghiệm thu mới.
 
-Ba nguyên tắc kỹ thuật bất di bất dịch của dự án:
-1. **Zero Data Seed trong Logic Nghiệp vụ:** API nghiệp vụ chỉ xử lý dữ liệu đo đạc thực tế; nếu thiếu dữ liệu, trả về HTTP 422 hoặc ký hiệu trung thực `—` / `null`. Tuyệt đối không dùng fixture trong production code.
-2. **Zero Emoji trong Giao diện:** Sử dụng 100% biểu tượng đồ họa vector SVG chuyên nghiệp, đồng bộ với bảng mã màu quang năng Cyber-Energy trong `src/solar_fleet/static/app.css`.
-3. **Hardware Safety Interlock:** Toàn bộ lệnh điều khiển từ xa bị khóa cứng (HTTP 409 Locked). Chỉ mở khóa sau khi hoàn tất 6 bài kiểm tra điện lực thực địa theo chuẩn quốc tế IEC 62446-1 / IEC 62109 và được cấp chứng chỉ nghiệm thu `COMMISSIONED_VERIFIED`.
+- Dữ liệu thiếu giữ `—`/`null`; fixture chỉ dùng trong kiểm thử cô lập.
+- UI dùng chung shell, interface và thiết kế trong `app.css`; thông tin kỹ thuật
+  chi tiết nằm trong vùng mở rộng, không thay cho thao tác vận hành.
+- Điều khiển đi qua command engine, phân quyền, preview và xác minh kết quả.
+  [Đề cương kiểm thử thực địa](hardware-acceptance.md) không phải chứng chỉ đã có
+  hoặc một yêu cầu IEC về đúng sáu bài thử. Lượt commissioning có đường nội bộ
+  riêng; chưa có production GoodWe acquisition/result producer được nghiệm thu.
+- Chỉ lấy lịch sử từ hãng theo yêu cầu trong chính sách VENDOR_ON_DEMAND; không
+  tự bật lưu nền hoặc dùng dữ liệu mô phỏng để lấp màn vận hành.
 
 ## Sản phẩm và tiến độ hiện tại
 
@@ -34,7 +45,7 @@ Chuẩn bị kết nối hãng: [Hướng dẫn xin quyền API theo từng nề
 | [Đối chiếu 26 mockup](mockup-coverage.md) | 26 màn hình, trách nhiệm sidebar/subtab, bảng dự toán → code → thiếu → điều kiện hoàn thành; bảng LOC duy nhất |
 | [Code inventory](evidence/code-inventory.json) | Số dòng theo từng file; tạo bằng [measure_code.py](../scripts/measure_code.py) |
 | [Dự toán và khoảng thiếu](loc-estimation-and-product-gap-analysis.md) | Phân tích quy mô 206k LOC kỹ thuật, sự tinh gọn của Register Engine so với boilerplate legacy |
-| [Hardware acceptance & Commissioning](hardware-acceptance.md) | 6 bài test điện lực chuẩn IEC 62446-1, thủ tục nghiệm thu và điều kiện mở khóa quyền ghi |
+| [Hardware acceptance & Commissioning](hardware-acceptance.md) | Đề cương thử thực địa, bằng chứng áp dụng/khôi phục và giới hạn nghiệm thu |
 | [Bản 0.2](release-0.2.md) | Tóm tắt các thay đổi hiện có, không phải thông báo đã triển khai production |
 
 
@@ -113,3 +124,9 @@ Khi sửa một chức năng, cập nhật tài liệu sở hữu nội dung và
 ## Kiểm tra tài liệu trước commit — 25/09/2026
 
 Đã duyệt đệ quy từ README gốc qua 39 file Markdown, kiểm tra 249 liên kết nội bộ gồm đường dẫn, chữ hoa/thường và heading anchor: không có đích thiếu hoặc tài liệu Markdown trong `docs/` không thể đi tới. 68 URL ngoài repository chỉ được lập danh mục, không được truy cập lại trong đợt cập nhật tài liệu này; giữ ngày kiểm chứng tại từng source record. Không chạy lại toàn bộ test/build cho phần chỉnh tài liệu.
+
+
+- [Optional LAN/Modbus/gateway/Home Assistant access, Vietnamese](optional-site-access-vi.md):
+  existing read paths, required information and limits; SEMS+ remains current.
+- [GW59 SOC/UI and collection-floor repair](evidence/goodwe-soc-observations-2026-10-27.md):
+  actual observations, software receipts and remaining physical-control boundary.

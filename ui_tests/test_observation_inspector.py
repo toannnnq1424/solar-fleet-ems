@@ -7,6 +7,20 @@ from conftest import login
 from playwright.sync_api import expect
 
 
+def open_observation_inspector(page, origin):
+    page.goto(origin + '/#devices/main')
+    page.get_by_role('button', name='Detail & native readings', exact=True).first.click()
+    diagnostics = page.locator('.device-monitor-diagnostics')
+    history = diagnostics.locator('.device-history')
+    expect(diagnostics.locator('summary').first).to_be_visible()
+    expect(history).not_to_be_visible()
+    # Technical charts stay behind the explicit diagnostic navigation action.
+    page.get_by_role('button', name='Charts & diagnostics', exact=True).click()
+    expect(diagnostics).to_have_attribute('open', '')
+    expect(history).to_be_visible()
+    return history
+
+
 def test_history_comparison_quality_time_and_source_identity(browser_page):
     page, origin = browser_page
     login(page, origin, 'ui-admin')
@@ -24,17 +38,17 @@ def test_history_comparison_quality_time_and_source_identity(browser_page):
             sample(8, 30, device_id='SIM-DEVICE-OTHER'),
             sample(8, 2, metric='TEST.current', unit='A')]
     page.route('**/api/devices/*/history', lambda route: route.fulfill(json={'samples': rows}))
-    page.goto(origin + '/#devices/main')
-    page.get_by_role('button', name='Detail & native readings', exact=True).first.click()
-    history = page.locator('.device-history')
+    history = open_observation_inspector(page, origin)
     chart = history.locator('.measurement-plot-scroll svg')
     expect(history.get_by_label('Observed metric', exact=True).locator('option')).to_have_count(5)
     expect(chart.locator('circle')).to_have_count(3)
     expect(history.locator('.observation-summary')).to_contain_text('0 V')
+    expect(history.locator('.observation-legend')).to_contain_text('TEST-A')
     comparison = history.get_by_label('Compare same-unit channel', exact=True)
     expect(comparison.locator('option')).to_have_count(3)
     comparison.select_option('1')
     expect(chart.locator('.comparison-point')).to_have_count(1)
+    expect(history.locator('.observation-legend')).to_contain_text('TEST-B')
     history.get_by_label('Time range', exact=True).select_option('1')
     expect(chart.locator('circle')).to_have_count(3)
     history.get_by_label('Data quality', exact=True).select_option('native')
@@ -44,6 +58,7 @@ def test_history_comparison_quality_time_and_source_identity(browser_page):
     history.locator('.measurement-table > summary').click()
     expect(history.locator('.measurement-table')).to_contain_text('TEST-B')
     expect(history.locator('.measurement-table')).not_to_contain_text('999')
+    expect(history.locator('.measurement-table')).not_to_contain_text('123')
     output = Path('work/qa-audit')
     output.mkdir(parents=True, exist_ok=True)
     page.screenshot(path=str(output / 'observation-inspector-desktop.png'), full_page=True)
@@ -81,9 +96,8 @@ def test_specialist_panels_require_explicit_channels_and_keep_unit_boundaries(br
                                     ('soc_pct', '%', 25), ('TEST_LATENCY', 'ms', 12)]
     ]
     page.route('**/api/devices/*/history', lambda route: route.fulfill(json={'samples': rows}))
-    page.goto(origin + '/#devices/main')
-    page.get_by_role('button', name='Detail & native readings', exact=True).first.click()
-    panels = page.locator('.device-mini-charts')
+    history = open_observation_inspector(page, origin)
+    panels = history.locator('.device-mini-charts')
     expect(panels.locator('circle')).to_have_count(0)
     ac = panels.locator('[data-observation-panel="ac"]')
     ac.get_by_label('AC electricity · phase channels · Primary channel', exact=True).select_option('0')
@@ -91,11 +105,17 @@ def test_specialist_panels_require_explicit_channels_and_keep_unit_boundaries(br
     expect(ac).not_to_contain_text('Phase A ·')
     ac.get_by_label('AC electricity · phase channels · Unit', exact=True).select_option('A')
     expect(ac.locator('circle')).to_have_count(0)
+    expect(ac.get_by_label('AC electricity · phase channels · Primary channel', exact=True)).to_be_disabled()
     battery = panels.locator('[data-observation-panel="battery"]')
     battery.get_by_label('Battery · charge, discharge and level · Primary channel', exact=True).select_option('1')
     expect(battery.locator('circle')).to_have_count(1)
+    expect(battery.locator('circle title')).to_contain_text('0 W')
     battery.get_by_label('Battery · charge, discharge and level · Unit', exact=True).select_option('%')
     expect(battery.locator('circle')).to_have_count(0)
+    battery_channel = battery.get_by_label('Battery · charge, discharge and level · Primary channel', exact=True)
+    expect(battery_channel).to_have_value('')
+    battery_channel.select_option('2')
+    expect(battery.locator('circle title')).to_contain_text('25 %')
     latency = panels.locator('[data-observation-panel="latency"]')
     latency.get_by_label('Communication latency · Primary channel', exact=True).select_option('3')
     expect(latency.locator('circle')).to_have_count(1)

@@ -409,3 +409,7 @@ def test_phase_d_api_deye_mqtt_aggregate(local):
     assert data["cluster_size"] == 2
     assert data["aggregated_ac_active_power_w"] == 10000.0
     assert data["aggregated_daily_energy_kwh"] == 50.0
+    assert response.json()["provenance"] == "CALLER_PROVIDED"
+    empty = client.post("/api/deye-mqtt/aggregate", json={}, headers=headers)
+    assert empty.status_code == 422
+    assert empty.json()["detail"] == "deye_aggregation_inputs_required"

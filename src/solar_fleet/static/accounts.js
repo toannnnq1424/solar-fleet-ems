@@ -1,5 +1,9 @@
 import { l, t, date, number } from "./i18n.js";
 import { deyeApplicationDialog } from './deye-connection.js';
+import { accountConnectionBadge } from './account-connection-state.js';
+import { attachVendorRefresh } from './vendor-live-panel.js';
+import { refreshReadingMessage, requestLatestReadings } from './reading-refresh.js';
+import { collectionCoverage, lastCollectionBatch } from './collection-coverage.js';
 
 // Route content only. Every element uses the global components and layout tokens.
 export async function accountsView(ui) {
@@ -22,13 +26,21 @@ export async function accountsView(ui) {
     showDialog,
     closeDialog,
     refresh,
+    toast,
     admin,
     go,
     integrationForm,
     icon,
   } = ui;
   const allowed = admin();
-  const data = allowed ? await api("/accounts/overview") : null;
+  const readAccounts = async () => {
+    const [overview, connectionData] = await Promise.all([
+      api("/accounts/overview"), api("/accounts/connection-states"),
+    ]);
+    return {overview, connectionData};
+  };
+  const {overview: data, connectionData} = allowed ? await readAccounts() : {};
+  const connections = new Map((connectionData?.connections || []).map(row => [row.integration_id, row]));
   const brand = (name) => {
     const el = e("span", name, "vendor-wordmark");
     el.dataset.vendor = name;
@@ -153,6 +165,47 @@ export async function accountsView(ui) {
       ),
     );
   }
+  function lastReadFields(status) {
+    if (!Array.isArray(status?.inverter_fields) || !Array.isArray(status.station_day_fields)) return null;
+    const labels = {
+      pv_w: l('Đầu vào PV', 'PV input'), load_w: l('Cổng tải', 'Load port'),
+      backup_w: l('Tải dự phòng', 'Backup load'), grid_magnitude_w: l('Công suất lưới', 'Grid power magnitude'),
+      battery1_soc: l('Mức pin 1', 'Battery 1 level'), battery1_charge_w: l('Sạc pin 1', 'Battery 1 charge'),
+      battery1_discharge_w: l('Xả pin 1', 'Battery 1 discharge'), generation_kwh: l('Sản lượng', 'Generation'),
+      self_use_kwh: l('Điện tự dùng', 'Self-use energy'),
+      consumption_kwh: l('Tiêu thụ', 'Consumption'), import_kwh: l('Mua điện', 'Grid import'),
+      export_kwh: l('Lên lưới', 'Grid export'), charge_kwh: l('Sạc', 'Charge'), discharge_kwh: l('Xả', 'Discharge'),
+    };
+    const section = e('details', '', 'energy-source-detail');
+    const body = div('stack gap-sm', e('small', date(status.last_success), 'muted'));
+    section.append(e('summary', l('Dữ liệu trong lượt đọc gần nhất', 'Data in the latest collection')), body);
+    const kinds = [
+      ['INVERTER', l('Biến tần','Inverters')], ['COLLECTOR', l('Bộ thu thập','Collectors')],
+      ['DATA_LOGGER', l('Bộ ghi dữ liệu','Data loggers')], ['SMART_METER', l('Công tơ','Meters')],
+      ['BATTERY_BANK', l('Cụm pin','Battery banks')], ['BAT_SYS', l('Hệ pin','Battery systems')],
+      ['OTHER', l('Thiết bị khác','Other equipment')],
+    ];
+    const batches = kinds.flatMap(([key, label]) => {
+      const counts = status.batch_devices?.[key];
+      if (!Number.isInteger(counts?.requested) || counts.requested < 1 ||
+          !Number.isInteger(counts.received) || !Number.isInteger(counts.with_values)) return [];
+      const values = number(counts.received, 0) + '/' + number(counts.requested, 0) +
+        l(' phản hồi', ' responses') + ' · ' + number(counts.with_values, 0) + l(' có số đo', ' with readings');
+      return [div('stack-tight', e('strong', label), e('small', values, 'muted'))];
+    });
+    if (batches.length) body.append(div('grid grid-2', ...batches));
+    if (status.station_report_error) body.append(p(l('Chưa cập nhật được báo cáo trạm trong lượt này.',
+      'The plant report could not update in this collection.'), 'small muted'));
+    for (const [title, fields] of [
+      [l('Cổng biến tần', 'Inverter ports'), status.inverter_fields],
+      [l('Điện năng ngày của trạm', 'Plant daily energy'), status.station_day_fields],
+    ]) {
+      body.append(div('stack-tight', e('strong', title),
+        e('span', fields.map(key => labels[key]).filter(Boolean).join(' · ') ||
+          l('Lượt này chưa nhận trường nào trong nhóm.', 'No fields from this group in this collection.'), 'small muted')));
+    }
+    return section;
+  }
   function accountActions(row) {
     showDialog(
       row.name,
@@ -160,6 +213,7 @@ export async function accountsView(ui) {
         "stack",
         p(row.account),
         p(`${row.vendor} · ${row.region}`),
+        lastReadFields(row.status),
         row.credential_source==='MANAGED_DEYE_APPLICATION'?btn(l('Liên kết lại bằng email / mật khẩu','Reconnect with email / password'),
           ()=>integrationForm({...providers.find(p=>p.id==='Deye'),reconnect:row})):null,
         row.vendor==='GoodWe'&&row.platform==='sems_plus'?btn(l('Liên kết lại SEMS+','Reconnect SEMS+'),
@@ -179,7 +233,7 @@ export async function accountsView(ui) {
         ),
         btn(
           l("Đồng bộ danh mục · xem phạm vi", "Synchronize inventory · review scope"),
-          synchronizeDialog,
+          () => synchronizeDialog(row.id),
         ),
         btn(
           row.enabled
@@ -200,13 +254,27 @@ export async function accountsView(ui) {
       ),
     );
   }
-  function synchronizeDialog() {
-    const enabled=(data?.accounts||[]).filter(a=>a.enabled);
-    const confirm=form(async()=>{await api('/sync',{});closeDialog();await refresh();},
-      l('Đồng bộ các tài khoản đang bật','Synchronize enabled accounts'));
-    confirm.finish(p(l('Hiện tại thao tác này đọc và cập nhật danh mục của tất cả tài khoản đang bật, không chỉ tài khoản vừa chọn. Không gửi lệnh điều khiển.','This currently reads and updates inventory for all enabled accounts, not only the selected account. It sends no equipment commands.'),'notice'),
-      table([l('Tài khoản','Account'),l('Hãng','Vendor')],enabled.map(a=>[a.name,a.equipment_brand||a.vendor])),
-      p(l('Khi hoàn tất, kiểm tra trạng thái từng tài khoản và nhà máy. Yêu cầu đồng bộ hoàn tất không đảm bảo mọi nguồn đều có dữ liệu.','Afterward, review each account and plant status. Completion of the sync request does not mean every source supplied data.'),'field-help'));
+  function synchronizeDialog(id) {
+    const target = (data?.accounts || []).find(row => row.id === id);
+    if (!target?.enabled) return;
+    const status = p('', 'muted');
+    status.setAttribute('role', 'status');
+    const confirm = form(async () => {
+      const result = await requestLatestReadings(api, {integration_id: id});
+      const message = refreshReadingMessage(result);
+      if (result.updated > 0) {
+        closeDialog();
+        await refresh();
+        toast(message);
+      } else {
+        status.textContent = message;
+      }
+    }, l('Đồng bộ tài khoản này', 'Synchronize this account'));
+    confirm.finish(
+      p(l('Đọc danh mục và số đo của tài khoản đã chọn theo chu kỳ thu thập.', 'Read inventory and measurements for the selected account within its collection cadence.')),
+      table([l('Tài khoản','Account'),l('Hãng','Vendor')], [[target.name, target.equipment_brand || target.vendor]]),
+      status,
+    );
     showDialog(l('Xác nhận phạm vi đồng bộ','Confirm synchronization scope'),confirm);
   }
   async function preparationDialog(){
@@ -218,7 +286,7 @@ export async function accountsView(ui) {
         p(configured.length?l('Đã lưu cấu hình cho khu vực: ','Configuration saved for regions: ')+configured.map(a=>a.region).join(', ')+l('. Chưa chứng minh tài khoản của bạn được cấp quyền.','. This does not prove access for your account.'):
           l('Chưa nhập mật khẩu. Quản trị viên cần khóa ứng dụng được Deye cấp trước khi mở luồng email/mật khẩu.','Do not enter a password yet. An administrator needs Deye-issued application keys before the email/password flow is available.')),
         btn(l('Mở luồng Deye','Open Deye connection'),()=>integrationForm(providers.find(s=>s.id==='Deye')))),
-      card('GoodWe',badge(l('SEMS+ · kiểm thử chỉ đọc','SEMS+ · read-only trial'),'warn'),p(l('Có luồng SEMS+ riêng bằng email/mật khẩu và máy chủ tài khoản, không cần App ID/App Secret hoặc nhập ID nhà máy. Chưa nghiệm thu tài khoản thật; xác thực, kiểm tra dữ liệu và đồng bộ là các bước riêng.','A separate SEMS+ email/password flow uses your account server, without App ID/App Secret or manual plant IDs. Live-account acceptance is pending; authentication, data checks and synchronization are separate steps.')),
+      card('GoodWe',badge(l('SEMS+ · kiểm thử chỉ đọc','SEMS+ · read-only trial'),'warn'),p(l('Có luồng SEMS+ riêng bằng email/mật khẩu và máy chủ tài khoản, không cần App ID/App Secret hoặc nhập ID nhà máy. Xem kết quả xác thực, dữ liệu và đồng bộ của từng tài khoản; nghiệm thu điều khiển không phải điều kiện để xem dữ liệu giám sát đã nhận.','A separate SEMS+ email/password flow uses your account server, without App ID/App Secret or manual plant IDs. Review authentication, data and synchronization results for each account; control commissioning is not required to view received monitoring data.')),
         btn(l('Xem yêu cầu GoodWe','View GoodWe requirements'),()=>integrationForm(providers.find(s=>s.id==='GoodWe')))),
       card(l('Sau khi liên kết','After linking'),
         e('ol','', 'connection-next-steps'))));
@@ -227,15 +295,41 @@ export async function accountsView(ui) {
       l('Xác nhận phạm vi đồng bộ rồi mới nhập danh mục về SolarOne.','Review synchronization scope before importing inventory into SolarOne.'),
       l('Đối chiếu tên, số sê-ri, thời gian và đơn vị với ứng dụng hãng; dữ liệu chưa xác minh vẫn để trống.','Compare names, serial numbers, timestamps and units with the vendor app; unverified readings stay empty.')].forEach(s=>list.append(e('li',s)));
   }
-  const rows = [];
+  const rows = [], statusCells = new Map(), unlinked = [];
+  function updateStatusCells(account, cells) {
+    cells.account = account;
+    const connection = connections.get(cells.id);
+    const last = connection?.last_success;
+    const status = account?.status;
+    const failed = ['ERROR', 'AUTH_REQUIRED'].includes(connection?.state);
+    let failureLabel = l('Lần đọc mới nhất bị lỗi', 'Latest read failed');
+    const diagnostic = status?.vendor_diagnostic;
+    if (diagnostic?.operation === 'AUTHENTICATION') {
+      failureLabel = account?.vendor === 'GoodWe' && account.platform === 'sems_plus' && diagnostic.vendor_code === '100004'
+        ? l('SEMS+ từ chối đăng nhập (100004)', 'SEMS+ rejected sign-in (100004)')
+        : l('Xác thực với hãng bị lỗi', 'Vendor authentication failed');
+    } else if (status?.read_stage === 'DISCOVERY') {
+      failureLabel = l('Đọc danh mục hãng bị lỗi', 'Vendor inventory read failed');
+    } else if (status?.read_stage === 'LATEST') {
+      failureLabel = l('Đọc số liệu hãng bị lỗi', 'Vendor readings failed');
+    }
+    cells.plants.textContent = account ? number(account.plant_count, 0) + l(' nhà máy', ' plants') : '—';
+    cells.timestamp.textContent = last ? date(last) : '—';
+    cells.description.textContent = !account ? '' : failed
+      ? failureLabel
+      : lastCollectionBatch(status) || (last ? l('Đã hoàn tất lượt đọc', 'Read cycle completed')
+        : l('Chưa đồng bộ', 'Not synced'));
+    const coverage = collectionCoverage(connection?.coverage);
+    cells.coverage.textContent = coverage ? coverage.received + ' · ' + coverage.responses : '';
+    cells.readings.textContent = coverage ? coverage.withValues + ' · ' + coverage.readings : '';
+    cells.badge.render();
+  }
   for (const spec of providers) {
     const accounts = (data?.accounts || []).filter(
       (a) => (a.equipment_brand || a.vendor) === spec.id,
     );
     if (accounts.length)
       for (const account of accounts) {
-        const check = account.diagnostic;
-        const ok = check?.checks?.some(c => c.key === 'authentication' && c.state === 'PASS') || check?.state === "PASS";
         const access = div(
           "stack-tight",
           e("span", l("Đọc dữ liệu", "Read data")),
@@ -245,22 +339,10 @@ export async function accountsView(ui) {
             "small muted",
           ),
         );
+        const connectionBadge = accountConnectionBadge(ui, () => connections.get(account.id) || {enabled: account.enabled});
         const auth = div(
           "stack-tight",
-          badge(
-            !account.enabled
-              ? l("Tạm dừng", "Paused")
-              : ok
-                ? l("Đã xác thực", "Authenticated")
-                : check?.state === "FAILED"
-                  ? l("Cần kiểm tra", "Needs attention")
-                  : l("Chưa kiểm tra", "Not checked"),
-            ok && account.enabled
-              ? "good"
-              : check?.state === "FAILED"
-                ? "warn"
-                : "",
-          ),
+          connectionBadge,
           e(
             "span",
             account.authentication === "API_KEY"
@@ -269,8 +351,11 @@ export async function accountsView(ui) {
             "small muted",
           ),
         );
-        const last = account.status?.last_success;
-        const action = btn(icon("moreVertical"), () => accountActions(account), "icon-button");
+        const cells = {id:account.id, badge:connectionBadge, plants:e('span'), timestamp:e('span'),
+          description:e('span', '', 'small muted'), coverage:e('span', '', 'small muted'), readings:e('span', '', 'small muted')};
+        statusCells.set(account.id, cells);
+        updateStatusCells(account, cells);
+        const action = btn(icon("moreVertical"), () => { if (cells.account) accountActions(cells.account); }, "icon-button");
         action.setAttribute(
           "aria-label",
           l("Thao tác tài khoản ", "Account actions: ") + account.name,
@@ -278,68 +363,46 @@ export async function accountsView(ui) {
         rows.push([
           brand(spec.id),
           div(
-            "stack-tight",
+            "stack-tight account-identity-detail",
             e("span", account.account),
-            e("span", account.name, "small muted"),
+            account.name !== account.account ? e("span", account.name, "small muted") : null,
           ),
           access,
           auth,
-          `${account.plant_count} ${l("nhà máy", "plants")}`,
-          div(
-            "stack-tight",
-            e("span", last ? date(last) : "—"),
-            e(
-              "span",
-              account.status?.state === 'ERROR'
-                ? l('Lần đọc mới nhất bị lỗi', 'Latest read failed')
-                : account.status?.state === 'PILOT_CAPACITY_EXCEEDED'
-                  ? l('Đang đọc luân phiên thiết bị', 'Reading devices in rotation')
-                  : last
-                    ? l("Đã hoàn tất lượt đọc", "Read cycle completed")
-                    : l("Chưa đồng bộ", "Not synced"),
-              "small muted",
-            ),
-          ),
+          cells.plants,
+          div("stack-tight", cells.timestamp, cells.coverage, cells.readings, cells.description),
           action,
         ]);
       }
-    else {
-      const action = allowed
-        ? btn(icon("plus"), () => connect(spec), "icon-button")
-        : e("span", "—");
-      if (allowed)
-        action.setAttribute("aria-label", l("Kết nối ", "Connect ") + spec.id);
-      rows.push([
-        brand(spec.id),
-        e("span", l("Chưa liên kết", "Not linked"), "muted"),
-        e("span", "—"),
-        badge(
-          spec.id === "Bluesun"
-            ? l("Có đường tích hợp", "Integration paths")
-            : spec.implemented
-              ? l("Chưa xác thực", "Not authenticated")
-              : l("Đang nghiên cứu", "Researching"),
-        ),
-        "—",
-        "—",
-        action,
-      ]);
-    }
+    else unlinked.push(spec);
   }
+  const pendingVendors = e('details', '', 'workspace-disclosure account-unlinked');
+  pendingVendors.open = rows.length === 0;
+  pendingVendors.append(e('summary',l('Hãng chưa liên kết','Unlinked vendors') + ' · ' + number(unlinked.length,0)),
+    div('account-unlinked-list', ...unlinked.map(spec => {
+      const action = allowed ? btn(icon('plus'),() => connect(spec),'icon-button') : null;
+      action?.setAttribute('aria-label',l('Kết nối ', 'Connect ') + spec.id);
+      return div('account-unlinked-item',brand(spec.id),
+        e('small', spec.id === 'Bluesun' ? l('Nhiều nền tảng','Multiple platforms') :
+          spec.implemented ? l('Có thể liên kết','Available to connect') : l('Đang nghiên cứu','Researching'),'muted'),
+        action);
+    })));
+  const headers = [
+    l("Hãng", "Vendor"),
+    l("Email / tài khoản", "Email / account"),
+    l("Phạm vi truy cập", "Access scope"),
+    l("Kết nối tài khoản", "Account connection"),
+    l("Nhà máy được phép", "Allowed plants"),
+    l("Lần đồng bộ cuối", "Last synchronized"),
+    l("Thao tác", "Actions"),
+  ];
+  const directory = rows.length ? table(headers, rows, {responsiveRecords:true}) : null;
+  directory?.classList.add('vendor-account-directory');
   const accountCard = card(
     "",
     div(
       "card-head",
-      div(
-        "",
-        e("h2", l("Tài khoản hãng đã liên kết", "Linked vendor accounts")),
-        p(
-          l(
-            "Quản lý tài khoản cloud của hãng để thu thập dữ liệu, giám sát và điều khiển (nếu hỗ trợ).",
-            "Manage vendor cloud accounts for data collection, monitoring and control where supported.",
-          ),
-        ),
-      ),
+      e("h2", l("Tài khoản hãng đã liên kết", "Linked vendor accounts")),
       allowed
         ? btn(
             l("+ Thêm tài khoản hãng", "+ Add vendor account"),
@@ -351,19 +414,16 @@ export async function accountsView(ui) {
     allowed ? div('account-secondary-actions',
       btn(l('Hướng dẫn kết nối & kiểm thử','Connection & testing guide'),preparationDialog),
       btn(l('Cấu hình ứng dụng Deye','Deye application setup'),()=>deyeApplicationDialog(ui))) : null,
-    table(
-      [
-        l("Hãng", "Vendor"),
-        l("Email / tài khoản", "Email / account"),
-        l("Phạm vi truy cập", "Access scope"),
-        l("Trạng thái xác thực", "Authentication"),
-        l("Nhà máy được phép", "Allowed plants"),
-        l("Lần đồng bộ cuối", "Last synchronized"),
-        l("Thao tác", "Actions"),
-      ],
-      rows,
-    ),
+    directory || p(l("Chưa liên kết tài khoản hãng nào.", "No vendor accounts linked yet.")),
+    unlinked.length ? pendingVendors : null,
   );
+  accountCard.classList.add('workspace-list', 'vendor-account-card');
+  if (statusCells.size) attachVendorRefresh(ui, accountCard, null, (_report, snapshot) => {
+    connections.clear();
+    for (const row of snapshot?.connectionData.connections || []) connections.set(row.integration_id, row);
+    const accounts = new Map((snapshot?.overview.accounts || []).map(account => [account.id, account]));
+    for (const [id, cells] of statusCells) updateStatusCells(accounts.get(id), cells);
+  }, {readSnapshot:readAccounts, intervalMs:30000});
 
   const vendor = select(
     providers.map((s) => [s.id, s.id]),
@@ -390,6 +450,7 @@ export async function accountsView(ui) {
     resultPanel.replaceChildren();
     const pass = result?.state === "PASS",
       failed = result?.state === "FAILED";
+    const sampled = result?.checks?.some(check => check.key === 'sample' && check.state === 'PASS');
     const summary = div(
       `notice ${pass ? "success" : failed ? "warning" : ""}`,
       div(
@@ -399,8 +460,10 @@ export async function accountsView(ui) {
           "",
           e(
             "strong",
-            pass
+            pass && sampled
               ? l("Kiểm tra đọc mẫu thành công", "Sample read check passed")
+              : pass
+                ? l("Đã kết nối. Thiết bị mẫu chưa có số liệu.", "Connected. No readings from the sample device.")
               : failed
                 ? l("Cần kiểm tra kết nối", "Connection needs attention")
                 : l("Chưa kiểm tra kết nối", "Connection not checked"),
@@ -452,7 +515,7 @@ export async function accountsView(ui) {
     }
     if (result) {
       resultPanel.append(p(l('Kiểm tra này chỉ đọc một nhà máy và tối đa một thiết bị mẫu; chưa đồng bộ danh mục và không xác nhận độ chính xác của mọi số đo.','This checks one plant and at most one sample device; it does not import inventory or verify every reading.'),'field-help'));
-      if(pass)resultPanel.append(btn(l('Tiếp tục: xem phạm vi đồng bộ','Next: review synchronization scope'),synchronizeDialog,'full-width'));
+      if(pass)resultPanel.append(btn(l('Tiếp tục: xem phạm vi đồng bộ','Next: review synchronization scope'),() => synchronizeDialog(result.id || account.value),'full-width'));
       resultPanel.append(
         btn(
           l("Xem chi tiết phản hồi", "View response details"),
@@ -784,13 +847,10 @@ export async function accountsView(ui) {
     ),
   );
   const root = div(
-    "split-layout",
-    div(
-      "stack",
-      accountCard,
-      div("grid three", certificates, apiCard, vaultCard),
-    ),
+    "split-layout vendor-account-workspace",
+    accountCard,
     diagnostic,
+    div("grid three vendor-account-security", certificates, apiCard, vaultCard),
   );
   root.dataset.view = "vendor-accounts";
   return root;

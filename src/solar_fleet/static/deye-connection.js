@@ -27,16 +27,33 @@ export async function deyeConnectionDialog(ui, {advanced, existing=null}={}) {
     email.autocomplete='section-deye email';password.autocomplete='section-deye new-password';email.disabled=!!existing;
     email.name='deye-account';password.name='deye-password';
     const fields=e('fieldset','','deye-login-fields');fields.append(field(l('Email Deye','Deye email'),email),field(l('Mật khẩu Deye','Deye password'),password));
+    const details = p('', 'small muted deye-authentication-detail');
+    details.hidden = true;
     const f=form(async()=>{
       region.disabled=fields.disabled=true;
+      details.hidden = true;
       try {
         await api('/connections/deye',{region:application.region,application_revision:application.revision,
           email:email.value.trim(),password:password.value,integration_id:existing?.id||null});
-        closeDialog();await refresh();toast(l('Deye đã xác thực tài khoản. Danh mục chưa được đồng bộ; chưa cấp quyền điều khiển.','Deye authenticated the account. Inventory has not been synchronized; control is not enabled.'));
+        closeDialog();await refresh();toast(l('Deye đã xác thực tài khoản. Danh mục chưa được đồng bộ; chưa cấp quyền điều khiển.','Deye authenticated the account. Inventory has not been synchronized; control is not enabled.'),'success');
+      } catch (error) {
+        const diagnostic = error.diagnostic;
+        if (diagnostic?.operation === 'AUTHENTICATION') {
+          const status = diagnostic.http_status;
+          const code = diagnostic.vendor_code;
+          const identifiers = [
+            Number.isInteger(status) && status >= 100 && status <= 599 ? 'HTTP ' + status : null,
+            typeof code === 'string' && /^(?:-?[0-9]{1,9}|[A-Z]{1,8}[0-9]{1,12})$/.test(code) ?
+              l('Mã Deye ', 'Deye code ') + code : null,
+          ].filter(Boolean);
+          details.textContent = [regionNames()[application.region], ...identifiers].join(' · ');
+          details.hidden = false;
+        }
+        throw error;
       } finally {password.value='';fields.disabled=false;region.disabled=!!existing;}
     },l('Xác thực & liên kết','Authenticate & link'));
     f.autocomplete='off';
-    f.finish(notice('Khóa ứng dụng do quản trị viên quản lý trên máy chủ. Liên kết chỉ cấp đường đọc; không gửi lệnh thiết bị.','Application keys are managed on the server. Linking establishes read access only; it sends no equipment commands.'),fields);
+    f.finish(notice('Khóa ứng dụng do quản trị viên quản lý trên máy chủ. Liên kết chỉ cấp đường đọc; không gửi lệnh thiết bị.','Application keys are managed on the server. Linking establishes read access only; it sends no equipment commands.'),fields,details);
     content.replaceChildren(f,advanced?btn(l('Kết nối API nâng cao','Advanced API connection'),advanced):p(''));
   }
   region.onchange=draw;draw();showDialog(l('Kết nối Deye','Connect Deye'),root);

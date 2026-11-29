@@ -4,7 +4,7 @@ from conftest import login
 from playwright.sync_api import expect
 
 
-def test_shared_refresh_and_plant_vendor_account_labels(browser_page):
+def test_shared_refresh_and_plant_scope_without_account_addresses(browser_page):
     page, origin = browser_page
     def fleet(route):
         response = route.fetch()
@@ -16,7 +16,8 @@ def test_shared_refresh_and_plant_vendor_account_labels(browser_page):
     login(page, origin, 'ui-admin')
     scope = page.get_by_label('Plant scope', exact=True)
     scope.select_option('SIM-SITE-0')
-    expect(scope.locator('option:checked')).to_contain_text('Deye · synthetic-owner@example.invalid')
+    expect(scope.locator('option:checked')).to_contain_text('Deye')
+    expect(scope).not_to_contain_text('synthetic-owner@example.invalid')
     requests = []
     def refresh(route):
         requests.append(route.request.post_data_json)

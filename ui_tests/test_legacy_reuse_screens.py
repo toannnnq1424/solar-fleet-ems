@@ -48,7 +48,8 @@ def test_ems_baseline_uses_actual_cold_start_and_keeps_commands_empty(browser_pa
     page.goto(origin + "/#operations/main/rules")
     ready(page)
     page.get_by_role("button", name="Calculate 24-hour baseline", exact=True).click()
-    expect(page.locator("#content")).to_contain_text("SINGLE_VERIFIED_SOURCE_REQUIRED")
+    expect(page.locator("#content")).to_contain_text("One verified measurement source required")
+    expect(page.locator("#content")).not_to_contain_text("SINGLE_VERIFIED_SOURCE_REQUIRED")
     expect(page.locator("#content")).to_contain_text("0 dates")
 
 
@@ -97,9 +98,9 @@ def test_energy_flow_directions_expiry_motion_preferences_and_routes(browser_pag
     root = page.locator("solar-energy-flow")
     expect(root).to_be_visible()
     page.get_by_role('button', name='Expand: Energy flow', exact=True).click()
-    expect(page.locator('.energy-flow-card:fullscreen')).to_be_visible()
+    expect(page.locator('.energy-flow-card.panel-expanded-fallback')).to_be_visible()
     page.get_by_role('button', name='Collapse: Energy flow', exact=True).click()
-    expect(page.locator('.energy-flow-card:fullscreen')).to_have_count(0)
+    expect(page.locator('.energy-flow-card.panel-expanded-fallback')).to_have_count(0)
     expect(root.get_by_role("button", name="Battery / BMS", exact=True)).to_contain_text("Charging")
     expect(root.get_by_role("button", name="Grid", exact=True)).to_contain_text("Export")
     expect(root.locator('[data-metric="grid_w"]')).to_have_attribute("data-direction", "reverse")
@@ -111,14 +112,14 @@ def test_energy_flow_directions_expiry_motion_preferences_and_routes(browser_pag
     root.get_by_role('button', name='Table view', exact=True).hover()
     expect(root.get_by_role('tooltip')).not_to_be_visible()
     readings = root.locator('.power-value').all_text_contents()
-    for label, view in [('Perspective model', 'isometric'), ('Equipment diagram', 'circuit'), ('Power flow', 'compass')]:
+    for label, view in [('Perspective model', 'isometric'), ('Plant diagram', 'circuit'), ('Power flow', 'compass')]:
         root.get_by_role('button', name=label, exact=True).click()
         expect(root).to_have_attribute('data-view', view)
         expect(root.get_by_role('button', name=label, exact=True)).to_have_attribute('aria-pressed', 'true')
-        assert root.locator('[data-metric="pv_w"] .power-wire-arrow').evaluate('el => getComputedStyle(el).opacity') == '1'
+        assert root.locator('[data-metric="pv_w"] .power-wire-arrow').evaluate('el => getComputedStyle(el).opacity') == ('0' if view == 'isometric' else '1')
         assert root.locator('.power-value').all_text_contents() == readings
         assert root.locator('.power-flow-viewport').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
-        expect(root.locator('.power-hub')).not_to_contain_text('kW')
+        expect(root.locator('.power-hub')).to_have_count(0)
         assert root.locator('.power-node').evaluate_all('''nodes => nodes.every((a, i) => {
           const r = a.getBoundingClientRect();
           return nodes.slice(i + 1).every(b => {
@@ -128,9 +129,11 @@ def test_energy_flow_directions_expiry_motion_preferences_and_routes(browser_pag
         })''')
         root.screenshot(path=str(ROOT / f'work/qa-audit/energy-flow-{view}.png'))
     motion = root.locator('[data-metric="pv_w"] .power-wire-motion')
-    assert motion.evaluate("el => getComputedStyle(el).animationName") == "energy-transfer"
+    assert motion.evaluate("el => getComputedStyle(el).animationName") == "none"
+    expect(root.locator('.flow-motion-status')).to_contain_text('Arrows show verified power direction')
     root.get_by_role("button", name="Pause motion", exact=True).click()
     assert motion.evaluate("el => getComputedStyle(el).animationPlayState") == "paused"
+    expect(root.locator('.flow-motion-status')).to_contain_text('Motion paused by you')
     root.get_by_role("button", name="Resume motion", exact=True).click()
     page.emulate_media(reduced_motion="reduce")
     assert motion.evaluate("el => getComputedStyle(el).animationName") == "none"
@@ -157,9 +160,9 @@ def test_energy_flow_directions_expiry_motion_preferences_and_routes(browser_pag
     expect(root.locator('.power-model-art').first).to_be_visible()
     page.reload()
     expect(root).to_have_attribute('data-view', 'isometric')
-    root.get_by_role("button", name="Fullscreen", exact=True).click()
-    expect(page.locator(".energy-flow-card:fullscreen")).to_be_visible()
-    page.evaluate("document.exitFullscreen()")
+    page.get_by_role("button", name="Expand: Energy flow", exact=True).click()
+    expect(page.locator(".energy-flow-card.panel-expanded-fallback")).to_be_visible()
+    page.keyboard.press('Escape')
     expect(root).to_be_visible()
     # Regression: expiry halts motion even without a websocket refresh.
     result = page.evaluate("""async () => {

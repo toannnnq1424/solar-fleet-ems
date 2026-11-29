@@ -4,6 +4,7 @@ import asyncio
 import time
 import uuid
 from collections import deque
+from contextlib import nullcontext
 from typing import Literal
 
 from fastapi import Depends, HTTPException, Request
@@ -12,6 +13,7 @@ from pydantic import Field, SecretStr, field_validator
 from .domain import Model, SafetyError, utcnow
 from .security import require_session_principal
 from .transport_guard import guarded_read
+from .vendor_errors import VendorRequestError
 
 
 class GoodWeConnectionForm(Model):
@@ -36,12 +38,20 @@ def install_goodwe_connection(app, controller, admin):
     attempts = deque()
     cooldowns = {}
 
+    def require_unique_account(region, email, integration_id):
+        for row in store.list("integration"):
+            if (row["id"] != integration_id and row.get("vendor") == "GoodWe"
+                    and row.get("region") == region and row.get("platform") == "sems_plus"
+                    and vault.get(row["id"]).get("account") == email):
+                raise HTTPException(409, "goodwe_account_already_linked")
+
     @app.post("/api/connections/goodwe", status_code=201)
     async def connect(body: GoodWeConnectionForm, request: Request, who=Depends(admin)):
         email = body.email
-        if controller.poll_lock.locked():
+        reconnecting = body.integration_id is not None
+        if reconnecting and controller.poll_lock.locked():
             raise HTTPException(409, "poll_already_running")
-        async with controller.poll_lock:
+        async with controller.poll_lock if reconnecting else nullcontext():
             with store.transaction():
                 require_session_principal(store, request.cookies.get("solar_session"), who)
                 id = body.integration_id or uuid.uuid4().hex
@@ -54,11 +64,7 @@ def install_goodwe_connection(app, controller, admin):
                     or previous.get("connection_revision") != body.revision
                 ):
                     raise HTTPException(409, "goodwe_reconnect_context_changed")
-                for row in store.list("integration"):
-                    if (row["id"] != id and row.get("vendor") == "GoodWe"
-                            and row.get("region") == body.region and row.get("platform") == "sems_plus"
-                            and vault.get(row["id"]).get("account") == email):
-                        raise HTTPException(409, "goodwe_account_already_linked")
+                require_unique_account(body.region, email, id)
                 now = time.monotonic()
                 cooldowns_key = (body.region, email)
                 if cooldowns.get(cooldowns_key, 0) > now:
@@ -85,7 +91,7 @@ def install_goodwe_connection(app, controller, admin):
                 if store.object_revisions(revisions) != revisions:
                     raise HTTPException(409, "goodwe_connection_context_changed")
 
-            adapter = controller.registry.create(config, credentials, controller.budgets)
+            adapter = controller.create_integration_adapter(config, credentials)
             try:
                 try:
                     async with asyncio.timeout(40):
@@ -100,12 +106,17 @@ def install_goodwe_connection(app, controller, admin):
                         raise HTTPException(429, "goodwe_login_rate_limited") from None
                     if reason in ("vendor_network_outcome_unknown", "vendor_http_error"):
                         raise HTTPException(503, "goodwe_authentication_unavailable") from None
+                    if (isinstance(exc, VendorRequestError)
+                            and exc.diagnostic.operation == "AUTHENTICATION"
+                            and exc.diagnostic.vendor_code == "100004"):
+                        raise HTTPException(400, "goodwe_login_request_rejected") from None
                     raise HTTPException(400, "goodwe_authentication_failed") from None
                 except (TimeoutError, OSError):
                     revalidate()
                     raise HTTPException(503, "goodwe_authentication_unavailable") from None
                 with store.transaction():
                     revalidate()
+                    require_unique_account(body.region, email, id)
                     vault.put(id, credentials)
                     store.put("integration", id, {**config, "authenticated_at": utcnow().isoformat()})
                     store.put("connection_check", id, {"id": id, "state": "NOT_CHECKED", "checked_at": None, "checks": []})
@@ -113,8 +124,9 @@ def install_goodwe_connection(app, controller, admin):
                                              "integration_id": id, "region": body.region})
             finally:
                 await adapter.close()
-            old = controller.adapters.pop(id, None)
-            controller.adapter_credentials.pop(id, None)
-            if old:
-                await old.close()
+            if reconnecting:
+                old = controller.adapters.pop(id, None)
+                controller.adapter_credentials.pop(id, None)
+                if old:
+                    await old.close()
             return {"id": id, "state": "AUTHENTICATED", "inventory_synced": False, "write_enabled": False}

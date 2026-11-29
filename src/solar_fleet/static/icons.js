@@ -5,6 +5,7 @@ const paths = {
   menu: "M3 6h18M3 12h18M3 18h18",
   move: "M12 2v20M2 12h20M8 6l4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4",
   home: "M3 10l9-7 9 7M5 9v12h5v-7h4v7h5V9",
+  gridTower: "M8 3h8l-3 3 5 15h-3l-3-5-3 5H6l5-15-3-3M5 8h14M4 12h16M7 18h10M9 6h6",
   plant: "M3 21V9l6 3V6l6 3V3h6v18H3zM6 16h1m4 0h1m5 0h1",
   grid: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z",
   map: "M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1116 0zM15 10a3 3 0 11-6 0 3 3 0 016 0",
@@ -88,6 +89,7 @@ const paths = {
   zap: "M13 2L3 14h9l-1 8 10-12h-9l1-8z",
   checkCircle: "M8 12l3 3 6-7M22 12a10 10 0 11-20 0 10 10 0 0120 0",
   chevronRight: "M9 18l6-6-6-6",
+  chevronLeft: "M15 18l-6-6 6-6",
   fileText: "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zM14 8V3.5L18.5 8H14zM8 12h8v2H8v-2zm0 4h8v2H8v-2z",
   shieldCheck: "M12 2l9 4v6c0 6-9 10-9 10S3 18 3 12V6l9-4zM8 12l3 3 5-6",
 };
@@ -130,9 +132,27 @@ Object.assign(paths, {
   plus: 'M12 5v14M5 12h14',
   minus: 'M5 12h14',
   chevronDown: 'M6 9l6 6 6-6',
+  cloudRain: 'M7 16a4 4 0 110-8 6 6 0 0111-1 4.5 4.5 0 01-1 9M8 17l-1 3m5-3l-1 4m5-4l-1 3',
+  wifiOff: 'M2 2l20 20M2 8a16 16 0 013.2-2.4M8 4a16 16 0 0114 4M5 12a11 11 0 015-2.8m4-.2a11 11 0 015 3M8 16a6 6 0 018 0M12 20h.01',
 });
 const aliases = {sliders:'control', meter:'gauge', recycle:'refresh', fileText:'report', filePdf:'report', fileSpreadsheet:'report', alertTriangle:'alert'};
+
+// Filled status glyphs use cutouts so their inner marks stay clear on tinted surfaces.
+const filledPaths = {
+  checkFilled: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM10 14l6-6 1.7 1.7-7.7 7.7-3.7-3.7L8 12z',
+  clockFilled: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM11 6h2v5.4l3.8 2.4-1 1.8-4.8-3z',
+  offlineFilled: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM7 11h10v2H7z',
+  alertFilled: 'M10.4 3.9a1.85 1.85 0 0 1 3.2 0l8.7 14.8a1.85 1.85 0 0 1-1.6 2.8H3.3a1.85 1.85 0 0 1-1.6-2.8zM11 9h2v5.5h-2zm0 7.5h2v2h-2z',
+  hardHatFilled: 'M2 16h2v-2a8 8 0 0 1 5-7.4V5h6v1.6a8 8 0 0 1 5 7.4v2h2v3H2zM11 6v6h2V6zM6 15v1.5h12V15z',
+  chartFilled: 'M5 3h14a3 3 0 0 1 3 3v12a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3zM6 13h2.5v4H6zm4.75-4h2.5v8h-2.5zm4.75-2H18v10h-2.5z',
+  helpFilled: 'M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM8.5 9.4a3.5 3.5 0 0 1 7 0c0 2.4-2.5 2.5-2.5 4.6h-2c0-2.9 2.4-3.1 2.4-4.6a1.4 1.4 0 0 0-2.8 0zM11 16h2v2h-2z',
+  wifiFilled: 'M1 8a17.4 17.4 0 0 1 22 0l-2 2.4a14.3 14.3 0 0 0-18 0zm4 5a11 11 0 0 1 14 0l-2 2.4a7.9 7.9 0 0 0-10 0zm4 5a4.7 4.7 0 0 1 6 0l-3 3.4z',
+  networkFilled: 'M9 2h6v6h-2v3h7v5h2v6h-6v-6h2v-3H6v3h2v6H2v-6h2v-5h7V8H9z',
+  bellFilled: 'M12 3a6 6 0 0 1 6 6v4l2.5 3.5V18h-17v-1.5L6 13V9a6 6 0 0 1 6-6zM9 19.5h6a3 3 0 0 1-6 0z',
+};
+
 export function icon(name) {
+  const filled = Object.hasOwn(filledPaths, name) && filledPaths[name];
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("class", "ui-icon");
@@ -144,7 +164,12 @@ export function icon(name) {
   svg.setAttribute("stroke-linecap", "round");
   svg.setAttribute("stroke-linejoin", "round");
   const path = document.createElementNS(svg.namespaceURI, "path");
-  path.setAttribute("d", paths[aliases[name] || name] || paths.grid);
+  path.setAttribute("d", filled || paths[aliases[name] || name] || paths.grid);
+  if (filled) {
+    path.setAttribute("fill", "currentColor");
+    path.setAttribute("fill-rule", "evenodd");
+    path.setAttribute("stroke", "none");
+  }
   svg.append(path);
   return svg;
 }

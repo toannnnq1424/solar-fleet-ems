@@ -1,247 +1,498 @@
-import { l, t, number } from './i18n.js';
+import { l, t } from './i18n.js';
+import { icon } from './icons.js';
+import { equipmentCatalog } from './equipment-labels.js';
+import { equipmentIllustration } from './equipment-visuals.js';
+import { equipmentModel } from './reported-identity.js';
+import { equipmentPower, equipmentSoc } from './device-report.js';
+import { readingAccessRevoked } from './vendor-live-panel.js';
+import { accountConnectionBadge, equipmentDisplayStatus, equipmentStatusLabel, paintStatusBadge, statusView } from './account-connection-state.js';
 
-export function createTopologyView(ui) {
-  return {
-    render: () => renderTopologyWorkspace(ui),
-    renderTopology: () => renderTopologyWorkspace(ui),
+// The shared workspace/reading-refresh owner publishes its scoped stream packet
+// as solar-readings-ready (ready/changes/reset). One mounted local GET per burst;
+// no independent socket, collector POST, recurring timer or per-device waterfall.
+// Exported here so the map uses the same lifecycle rather than another owner.
+export function attachSystemReadingRefresh(ui, root, {siteIds, topics, load, apply, discoverPlants = false}) {
+  const context = () => JSON.stringify([ui.state.epoch, ui.state.page, ui.state.section,
+    ui.state.tab, ui.state.site, ui.state.me?.user?.id, ui.state.me?.user?.role,
+    [...(ui.state.me?.user?.site_ids || [])].sort()]);
+  const initialContext = context();
+  const sentinel = ui.e('solar-system-reading-refresh');
+  sentinel.hidden = true;
+  const message = ui.p('', 'field-help');
+  message.setAttribute('role', 'status');
+  message.hidden = true;
+  let mounted = false, retired = false, busy = false, pending = false, revision = 0, timer;
+  const current = () => mounted && !retired && root.isConnected && context() === initialContext;
+  const stop = () => {
+    mounted = false; ++revision; pending = false; clearTimeout(timer);
+    document.removeEventListener('solar-readings-ready', onReady);
+    document.removeEventListener('visibilitychange', onVisibility);
+    window.removeEventListener('hashchange', onRoute);
+    window.removeEventListener('pagehide', stop);
   };
+  const retire = () => { retired = true; root.hidden = true; stop(); };
+  const schedule = () => {
+    clearTimeout(timer);
+    if (!current()) { if (mounted) retire(); return; }
+    if (pending && !busy && !document.hidden) timer = setTimeout(refresh, 1000);
+  };
+  const invalidate = () => { ++revision; pending = true; schedule(); };
+  async function refresh() {
+    if (!current()) { if (mounted) retire(); return; }
+    if (busy || document.hidden || !pending) return;
+    busy = true; pending = false;
+    const request = revision;
+    try {
+      const next = await load();
+      if (!current()) { if (mounted) retire(); return; }
+      if (request !== revision || document.hidden) return;
+      apply(next); message.textContent = ''; message.hidden = true;
+    } catch (error) {
+      if (!current()) { if (mounted) retire(); return; }
+      if (request !== revision) return;
+      if (readingAccessRevoked(error || {})) { retire(); return; }
+      // API/session owners handle diagnostics. Never echo native error fields.
+      message.textContent = l('Chưa cập nhật được số đo. Giữ bộ lọc và kiểm tra kết nối SolarOne.',
+        'Readings could not update. Filters are retained; check the SolarOne connection.');
+      message.hidden = false;
+    } finally {
+      busy = false;
+      if (pending) schedule();
+    }
+  }
+  function onReady(event) {
+    const packet = event.detail;
+    if (!packet || typeof packet !== 'object') return;
+    if (packet.site_id && !siteIds.includes(packet.site_id)) return;
+    if (['ready', 'reset'].includes(packet.type) || (packet.type === 'changes' &&
+        Array.isArray(packet.changes) && packet.changes.some(change =>
+          topics.includes(change.topic) &&
+          (siteIds.includes(change.site_id) || (discoverPlants && change.topic === 'plants'))))) invalidate();
+  }
+  function onVisibility() {
+    ++revision;
+    if (document.hidden) { clearTimeout(timer); pending = true; }
+    else invalidate();
+  }
+  function onRoute() { if (!current()) retire(); }
+  sentinel.start = () => {
+    if (retired || mounted) return;
+    mounted = true;
+    if (!current()) { retire(); return; }
+    document.addEventListener('solar-readings-ready', onReady);
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('hashchange', onRoute);
+    window.addEventListener('pagehide', stop);
+  };
+  sentinel.stop = stop;
+  root.append(message, sentinel);
 }
 
-function drawMiniIcon(nodeFn, type, x, y) {
-  const g = nodeFn('g', { transform: `translate(${x}, ${y})` });
-  const t = (type || '').toUpperCase();
-  if (t.includes('INV')) {
-    // Inverter chassis with DC-to-AC sine wave
-    g.append(
-      nodeFn('rect', { x: 0, y: 0, width: 24, height: 24, rx: 4, fill: '#eff6ff', stroke: '#3b82f6', 'stroke-width': 1.5 }),
-      nodeFn('path', { d: 'M5 8 H10 M5 11 H10 M14 10 Q16 7 17.5 10 T20 10', stroke: '#3b82f6', 'stroke-width': 1.2, fill: 'none' }),
-      nodeFn('circle', { cx: 12, cy: 18, r: 1.8, fill: '#10b981' })
-    );
-  } else if (t.includes('BAT')) {
-    // Battery cabinet with level segments
-    g.append(
-      nodeFn('rect', { x: 3, y: 2, width: 18, height: 21, rx: 3, fill: '#f5f3ff', stroke: '#8b5cf6', 'stroke-width': 1.5 }),
-      nodeFn('rect', { x: 8, y: 0, width: 8, height: 2, rx: 1, fill: '#8b5cf6' }),
-      nodeFn('rect', { x: 6, y: 6, width: 12, height: 3, rx: 1, fill: '#10b981' }),
-      nodeFn('rect', { x: 6, y: 11, width: 12, height: 3, rx: 1, fill: '#10b981' }),
-      nodeFn('rect', { x: 6, y: 16, width: 12, height: 3, rx: 1, fill: '#10b981' })
-    );
-  } else if (t.includes('PV') || t.includes('SOLAR') || t.includes('STRING')) {
-    // Photovoltaic solar array
-    g.append(
-      nodeFn('polygon', { points: '2,21 7,6 22,6 17,21', fill: '#ecfdf5', stroke: '#10b981', 'stroke-width': 1.5 }),
-      nodeFn('line', { x1: 4.5, y1: 13.5, x2: 19.5, y2: 13.5, stroke: '#10b981', 'stroke-width': 0.8 }),
-      nodeFn('line', { x1: 10, y1: 21, x2: 14.5, y2: 6, stroke: '#10b981', 'stroke-width': 0.8 })
-    );
-  } else if (t.includes('MET') || t.includes('GRID')) {
-    // Smart meter / Grid PCC
-    g.append(
-      nodeFn('circle', { cx: 12, cy: 12, r: 10, fill: '#fffbeb', stroke: '#f59e0b', 'stroke-width': 1.5 }),
-      nodeFn('path', { d: 'M12 12 L17 8 M7 15 A7 7 0 0 1 17 9', stroke: '#f59e0b', 'stroke-width': 1.3, fill: 'none' }),
-      nodeFn('circle', { cx: 12, cy: 12, r: 2, fill: '#f59e0b' })
-    );
-  } else if (t.includes('CHARGER') || t.includes('EV')) {
-    // EV Charger
-    g.append(
-      nodeFn('rect', { x: 2, y: 2, width: 14, height: 20, rx: 3, fill: '#ecfeff', stroke: '#06b6d4', 'stroke-width': 1.5 }),
-      nodeFn('path', { d: 'M16 8 H19 V16 H16 M18 16 V21 H21', stroke: '#06b6d4', 'stroke-width': 1.2, fill: 'none' }),
-      nodeFn('circle', { cx: 9, cy: 8, r: 2, fill: '#06b6d4' })
-    );
-  } else {
-    // Generic equipment
-    g.append(
-      nodeFn('rect', { x: 2, y: 2, width: 20, height: 20, rx: 4, fill: '#f8fafc', stroke: '#64748b', 'stroke-width': 1.5 }),
-      nodeFn('line', { x1: 6, y1: 7, x2: 18, y2: 7, stroke: '#64748b', 'stroke-width': 1.2 }),
-      nodeFn('circle', { cx: 12, cy: 14, r: 2.5, fill: '#64748b' })
-    );
+if (!customElements.get('solar-system-reading-refresh')) {
+  customElements.define('solar-system-reading-refresh', class extends HTMLElement {
+    connectedCallback() { this.start?.(); }
+    disconnectedCallback() { this.stop?.(); }
+  });
+}
+
+export function createTopologyView(ui) {
+  return { render: () => renderTopologyWorkspace(ui), renderTopology: () => renderTopologyWorkspace(ui) };
+}
+
+const connectionLabel = edge => edge.connection || l('Chưa khai báo loại','Type not recorded');
+const svgNode = (tag, attrs = {}, text = '') => {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  Object.entries(attrs).forEach(([key,value]) => el.setAttribute(key, String(value)));
+  el.textContent = text;
+  return el;
+};
+
+// Each saved link has its own lane and boundary ports. Source/target are record
+// endpoints, NOT measured power direction: no arrows or animation are inferred.
+export function connectionDiagram(ui, selected, links, byId, choose, catalog = equipmentCatalog([...byId.values()])) {
+  const {div,btn,p} = ui;
+  const labels = new Map(catalog.map(row=>[row.device.id,row]));
+  links=links.filter(edge=>edge.source!==edge.target&&byId.has(edge.source)&&byId.has(edge.target));
+  if(!links.length)return p(l('Chưa có kết nối hợp lệ trong hồ sơ.','No valid recorded connections.'),'empty-state');
+  const height = Math.max(230, links.length * 142 + 36);
+  const svg = svgNode('svg', {viewBox:`0 0 760 ${height}`,class:'system-link-diagram',role:'group',
+    'aria-label':l('Các kết nối của thiết bị đã chọn','Selected equipment connections')});
+  const short = (s,n=27) => s.length > n ? s.slice(0,n-1)+'…' : s;
+  const drawDevice = (d,x,y) => {
+    const row = labels.get(d.id);
+    const group = svgNode('g',{role:'button',tabindex:0,'aria-label':row.label,
+      class:'system-link-node'+(d.id===selected?.id?' selected':''),'data-device-id':d.id});
+    group.append(svgNode('rect',{x,y,width:236,height:92,rx:14}),svgNode('title',{},row.label),
+      svgNode('text',{x:x+16,y:y+20,class:'system-svg-type'},short(row.groupLabel)),
+      svgNode('text',{x:x+16,y:y+42,class:'system-svg-name'},short(row.title)),
+      svgNode('text',{x:x+16,y:y+61,class:'system-svg-type'},short(row.serial || '—')),
+      svgNode('text',{x:x+16,y:y+80,class:'system-svg-status'},equipmentStatusLabel(d)));
+    group.onclick=()=>choose(d.id);
+    group.onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();choose(d.id);}};
+    svg.append(group);
+  };
+  links.forEach((edge,index)=>{
+    const y=28+index*142;
+    const a=byId.get(edge.source), b=byId.get(edge.target);
+    svg.append(svgNode('path',{d:`M 260 ${y+46} H 500`,class:'system-link-path',
+      'data-source':edge.source,'data-target':edge.target}),
+    svgNode('circle',{cx:260,cy:y+46,r:4,class:'system-link-port'}),
+    svgNode('circle',{cx:500,cy:y+46,r:4,class:'system-link-port'}),
+    svgNode('text',{x:380,y:y+30,'text-anchor':'middle',class:'system-svg-type'},connectionLabel(edge)));
+    drawDevice(a,24,y);drawDevice(b,500,y);
+  });
+  const viewport=div('system-diagram-viewport',svg);
+  let zoom=1;
+  const apply=()=>{svg.setAttribute('width',String(760*zoom));svg.setAttribute('height',String(height*zoom));};
+  const fit=()=>{zoom=Math.min(1,Math.max(.35,viewport.clientWidth/760));apply();};
+  const controls=div('system-diagram-controls',btn('−',()=>{zoom=Math.max(.35,zoom-.15);apply();},'icon-button'),
+    btn('+',()=>{zoom=Math.min(2,zoom+.15);apply();},'icon-button'),btn(l('Vừa khung','Fit diagram'),fit));
+  controls.children[0].setAttribute('aria-label',l('Thu nhỏ sơ đồ','Zoom out diagram'));
+  controls.children[1].setAttribute('aria-label',l('Phóng to sơ đồ','Zoom in diagram'));
+  const expiry=statusView(()=>svg.querySelectorAll('.system-link-node').forEach(node=>{
+    node.querySelector('.system-svg-status').textContent=equipmentStatusLabel(byId.get(node.dataset.deviceId));
+  }));
+  expiry.hidden=true;
+  return div('system-diagram',controls,viewport,expiry,p(l('Kết nối đã khai báo · Không biểu diễn chiều công suất','Recorded connections · Not power-flow directions'),'field-help'));
+}
+
+// Only structural IDs/explicit port labels enter this view. Never consume a
+// relationship's context, raw discovery fields, electrical edges or telemetry.
+function hierarchyIndex(snapshot, siteId, allowedIds) {
+  const nodes=new Map(), roots=[];
+  if(snapshot?.site_id!==siteId||snapshot.quality!=='VENDOR_REPORTED'||snapshot.control_eligible!==false||
+      !Array.isArray(snapshot.roots))return {nodes,roots,truncated:false};
+  const visit=(row,parentId=null,depth=0)=>{
+    if(!row||typeof row.id!=='string'||!allowedIds.has(row.id)||nodes.has(row.id)||nodes.size>=200||depth>4||
+        row.parent_id!==parentId||!Array.isArray(row.children)||
+        (row.port!=null&&(typeof row.port!=='string'||!/^\d{1,2}$/.test(row.port))))return null;
+    const node={id:row.id,parentId,port:parentId===null?null:row.port,children:[]};
+    nodes.set(node.id,node);
+    row.children.forEach(child=>{const next=visit(child,node.id,depth+1);if(next)node.children.push(next);});
+    return node;
+  };
+  snapshot.roots.forEach(row=>{const root=visit(row);if(root)roots.push(root);});
+  return {nodes,roots,truncated:snapshot.truncated===true};
+}
+
+function equipmentHierarchy(ui, index, catalog, matches, selectedId, choose, collapsed, redraw) {
+  const {div,e,p}=ui, labels=new Map(catalog.map(row=>[row.device.id,row]));
+  const order=new Map(catalog.map((row,i)=>[row.device.id,i]));
+  const visible=new Set(catalog.filter(matches).map(row=>row.device.id));
+  const filtered=visible.size!==catalog.length, included=new Set(visible);
+  visible.forEach(id=>{
+    let parent=index.nodes.get(id)?.parentId;
+    while(parent){included.add(parent);parent=index.nodes.get(parent)?.parentId;}
+  });
+  const sort=(a,b)=>(a.port==null)-(b.port==null)||(Number(a.port||0)-Number(b.port||0))||
+    order.get(a.id)-order.get(b.id);
+  const buildTree=(roots,label)=>{
+    const tree=div('stack gap-sm');tree.setAttribute('role','tree');tree.setAttribute('aria-label',label);
+    const items=()=>Array.from(tree.querySelectorAll('[role="treeitem"]')).filter(item=>!item.closest('[hidden]'));
+    const focus=item=>{
+      if(!item)return;
+      items().forEach(node=>node.tabIndex=node===item?0:-1);item.focus({preventScroll:true});
+    };
+    const build=(node,level)=>{
+      if(!included.has(node.id))return null;
+      const row=labels.get(node.id), children=[...node.children].sort(sort).filter(child=>included.has(child.id));
+      const expanded=filtered||!collapsed.has(node.id);
+      const item=div('system-hierarchy-item stack gap-sm');
+      item.dataset.deviceId=node.id;item.setAttribute('role','treeitem');item.tabIndex=-1;
+      item.setAttribute('aria-label',row.label);item.setAttribute('aria-level',String(level));
+      item.setAttribute('aria-selected',String(node.id===selectedId));
+      const header=div('system-equipment-card');
+      const visual=div('system-hierarchy-visual',
+        ['inverter','storage','bank','battery','rack'].includes(row.group)?
+          equipmentIllustration(row.device.type):icon(row.group==='meter'?'meter':row.group==='logger'?'server':'device'));
+      visual.setAttribute('aria-hidden','true');
+      const title=e('strong',row.title);title.title=row.title;
+      const facts=div('system-hierarchy-facts',e('small',row.groupLabel));
+      if(row.serial){
+        const serial=e('small',row.serial,'system-hierarchy-serial');serial.title=row.serial;facts.append(serial);
+      }
+      if(node.port!=null){
+        const port=e('small',l('Cổng','Port')+' '+node.port,'system-hierarchy-port');
+        port.title=l('Cổng được báo cáo','Reported port')+' · '+node.port;facts.append(port);
+      }
+      const copy=div('system-hierarchy-copy',title,facts);
+      if(!visible.has(node.id))copy.append(p(l('Thiết bị cha · ngữ cảnh bộ lọc','Parent equipment · filter context'),'field-help'));
+      header.append(visual,copy);
+      item.append(header);
+      item.onclick=event=>{
+        if(event.target.closest('[role="treeitem"]')!==item)return;
+        event.stopPropagation();choose(node.id);
+      };
+      if(children.length){
+        item.setAttribute('aria-expanded',String(expanded));
+        const toggle=e('button','','icon-button');toggle.type='button';
+        toggle.append(icon(expanded?'chevronDown':'chevronRight'));
+        toggle.onclick=event=>{
+          event.stopPropagation();
+          if(expanded)collapsed.add(node.id);else collapsed.delete(node.id);
+          redraw(node.id);
+        };
+        toggle.tabIndex=-1;toggle.disabled=filtered;
+        toggle.setAttribute('aria-label',(expanded?l('Thu gọn','Collapse'):l('Mở rộng','Expand'))+' · '+row.label);
+        header.append(toggle);
+        const group=div('sld-tree-children stack gap-sm');group.setAttribute('role','group');group.hidden=!expanded;
+        if(children.every(child=>!child.children.length))group.classList.add('system-hierarchy-leaves');
+        children.forEach(child=>{const next=build(child,level+1);if(next)group.append(next);});item.append(group);
+      }
+      return item;
+    };
+    roots.forEach(node=>{const item=build(node,1);if(item)tree.append(item);});
+    const active=items().find(item=>item.dataset.deviceId===selectedId)||items()[0];if(active)active.tabIndex=0;
+    tree.onfocusin=event=>{
+      const item=event.target.closest('[role="treeitem"]');
+      if(item&&event.target===item)items().forEach(node=>node.tabIndex=node===item?0:-1);
+    };
+    tree.onkeydown=event=>{
+      const item=event.target.closest('[role="treeitem"]');if(!item||event.target!==item)return;
+      const list=items(), position=list.indexOf(item), node=index.nodes.get(item.dataset.deviceId);
+      if(!['ArrowDown','ArrowUp','Home','End','ArrowRight','ArrowLeft','Enter',' '].includes(event.key))return;
+      event.preventDefault();event.stopPropagation();
+      if(event.key==='ArrowDown')focus(list[Math.min(position+1,list.length-1)]);
+      else if(event.key==='ArrowUp')focus(list[Math.max(position-1,0)]);
+      else if(event.key==='Home')focus(list[0]);
+      else if(event.key==='End')focus(list.at(-1));
+      else if(event.key==='Enter'||event.key===' ')choose(item.dataset.deviceId);
+      else if(event.key==='ArrowRight'&&item.hasAttribute('aria-expanded')){
+        if(item.getAttribute('aria-expanded')==='false'){collapsed.delete(node.id);redraw(node.id);}
+        else focus(item.querySelector('[role="group"] [role="treeitem"]'));
+      }else if(event.key==='ArrowLeft'){
+        if(item.getAttribute('aria-expanded')==='true'&&!filtered){collapsed.add(node.id);redraw(node.id);}
+        else focus(list.find(el=>el.dataset.deviceId===node?.parentId));
+      }
+    };
+    return tree;
+  };
+  const root=div('stack gap-md');
+  const help=e('details','','system-topology-source');
+  help.append(e('summary',l('Nguồn quan hệ thiết bị','Equipment relationship source')),
+    p(l('Quan hệ do hãng báo cáo; sơ đồ đấu dây được quản lý riêng trong Kết nối.',
+      'Associations reported by the vendor; wiring is managed separately in Connections.'),'field-help'));
+  const linked=buildTree([...index.roots].sort(sort),l('Phân cấp thiết bị được báo cáo','Reported equipment hierarchy'));
+  root.append(linked.childElementCount?linked:p(l('Chưa có quan hệ được báo cáo còn hiệu lực.','No current reported associations.'),'empty-state'));
+  const unlinked=catalog.filter(row=>!index.nodes.has(row.device.id)&&visible.has(row.device.id))
+    .map(row=>({id:row.device.id,children:[],port:null}));
+  if(unlinked.length){
+    const tree=buildTree(unlinked,l('Thiết bị chưa liên kết','Unlinked equipment'));
+    tree.classList.add('system-hierarchy-leaves');
+    root.append(e('h3',l('Thiết bị chưa liên kết','Unlinked equipment')),tree);
   }
-  return g;
+  if(index.truncated)root.append(p(l('Một số quan hệ vượt giới hạn hiển thị. Danh mục vẫn có đầy đủ thiết bị.',
+    'Some associations exceed the display limit. The equipment inventory remains complete.'),'notice'));
+  if(!visible.size)root.append(p(l('Không có thiết bị phù hợp.','No matching equipment.'),'empty-state'));
+  root.append(help);
+  return root;
 }
 
 export async function renderTopologyWorkspace(ui) {
-  const { state, div, p, btn, card, table, select, field, api, go, sites, deviceDetail } = ui;
-  const plants = sites();
-  if (!plants.length) return card(l('Sơ đồ thiết bị', 'Equipment topology'), p(t('noData')));
-  const id = state.site || plants[0].id;
-  const data = await api('/sites/' + encodeURIComponent(id) + '/topology-detail');
-  const picker = select(plants.map(s => [s.id, s.name]), id);
-  picker.onchange = () => { state.site = picker.value; ui.render(); };
-
-  const node = (tag, attrs = {}, text = '') => {
-    const n = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
-    if (text) n.textContent = text;
-    return n;
+  const {state,div,e,p,btn,card,table,select,field,input,api,go,sites,deviceDetail}=ui;
+  const plants=sites();
+  if(!plants.length){
+    const empty = card(l('Sơ đồ hệ thống','System diagram'),p(t('noData')));
+    empty.setAttribute('data-system-awaiting-plant', '');
+    return empty;
+  }
+  const id=plants.some(s=>s.id===state.site)?state.site:plants[0].id;
+  const data=await api('/sites/'+encodeURIComponent(id)+'/topology-detail');
+  let nodes=data.nodes || [], byId=new Map(nodes.map(d=>[d.id,d]));
+  // Use the complete inventory for ordinals; filtering must not rename devices.
+  let catalog=equipmentCatalog(nodes,plants), labels=new Map(catalog.map(row=>[row.device.id,row]));
+  let hierarchy=hierarchyIndex(data.equipment_hierarchy,id,new Set(byId.keys()));
+  const collapsed=new Set();
+  const visibleEdges=(snapshot, index)=>(snapshot.edges || []).filter(edge=>index.has(edge.source)&&index.has(edge.target));
+  let edges=visibleEdges(data,byId);
+  const picker=select(plants.map(s=>[s.id,[s.name,s.vendor].filter(Boolean).join(' · ')]),id);
+  picker.onchange=()=>{state.site=picker.value;ui.render();};
+  const search=input('search');search.placeholder=l('Tên, số sê-ri, model…','Name, serial, model…');
+  const catalogGroups=()=>new Map(catalog.map(row=>[row.group,row.groupLabel]));
+  let groups=catalogGroups();
+  const types=select([['',l('Tất cả thiết bị','All equipment')],...groups]);
+  const body=div('system-topology-body'), counts=div('system-topology-counts');counts.setAttribute('role','status');
+  let selectedId=catalog[0]?.device.id, view='equipment';
+  let readingSlots=[], statusSlots=[];
+  const powerOrSoc=(device,render)=>{
+    const slot=div('stack gap-none',render(ui,device));
+    readingSlots.push({slot,device,render});return slot;
   };
-
-  const colWidth = 270;
-  const cardWidth = 250;
-  const cardHeight = 90;
-  const rowHeight = 145;
-  const rowCount = Math.max(1, Math.ceil(data.nodes.length / 3));
-  const svgHeight = Math.max(260, rowCount * rowHeight + 40);
-
-  const svg = node('svg', {
-    viewBox: `0 0 900 ${svgHeight}`,
-    class: 'measurement-chart topology-svg',
-    role: 'img',
-    'aria-label': l('Kết nối thiết bị đã khai báo', 'Recorded equipment connections')
-  });
-
-  const positions = new Map(
-    data.nodes.map((d, i) => [
-      d.id,
-      { x: 35 + (i % 3) * colWidth, y: 35 + Math.floor(i / 3) * rowHeight }
-    ])
-  );
-
-  // Render connection bus lines first so they sit under the node cards
-  data.edges.forEach(edge => {
-    const a = positions.get(edge.source), b = positions.get(edge.target);
-    if (!a || !b) return;
-    const ax = a.x + cardWidth / 2, ay = a.y + cardHeight / 2;
-    const bx = b.x + cardWidth / 2, by = b.y + cardHeight / 2;
-    const conn = (edge.connection || 'AC').toUpperCase();
-    const isDC = conn === 'DC';
-    const isComm = conn === 'COMM' || conn === 'RS485';
-    const color = isDC ? '#10b981' : isComm ? '#8b5cf6' : '#3b82f6';
-    const dash = isDC ? '6,3' : isComm ? '3,3' : '';
-
-    const edgeG = node('g', { class: 'topology-edge-group' });
-    const lineAttrs = {
-      x1: ax, y1: ay, x2: bx, y2: by,
-      stroke: color, 'stroke-width': isComm ? 1.5 : 2.5,
-      class: 'topology-link'
-    };
-    if (dash) lineAttrs['stroke-dasharray'] = dash;
-    edgeG.append(node('line', lineAttrs));
-
-    // Midpoint connection type badge
-    const mx = (ax + bx) / 2, my = (ay + by) / 2;
-    edgeG.append(
-      node('rect', {
-        x: mx - 24, y: my - 9, width: 48, height: 18, rx: 5,
-        fill: '#ffffff', stroke: color, 'stroke-width': 1
-      }),
-      node('text', {
-        x: mx, y: my + 3.5,
-        'text-anchor': 'middle', fill: color, 'font-size': 9, 'font-weight': '700'
-      }, conn)
-    );
-    svg.append(edgeG);
-  });
-
-  // Render rich equipment cards
-  data.nodes.forEach(d => {
-    const pos = positions.get(d.id);
-    const g = node('g', {
-      role: 'button',
-      tabindex: 0,
-      'aria-label': d.name || d.serial,
-      class: 'topology-node-group'
-    });
-
-    // Card background
-    const bg = node('rect', {
-      x: pos.x, y: pos.y, width: cardWidth, height: cardHeight, rx: 10,
-      fill: 'var(--surface)', stroke: 'var(--line)', 'stroke-width': 1.5,
-      class: 'topology-node'
-    });
-
-    // Type color accent bar
-    const typeUpper = (d.type || '').toUpperCase();
-    const accentColor = typeUpper.includes('INV') ? '#3b82f6' :
-                        typeUpper.includes('BAT') ? '#8b5cf6' :
-                        typeUpper.includes('PV') || typeUpper.includes('SOLAR') ? '#10b981' :
-                        typeUpper.includes('MET') || typeUpper.includes('GRID') ? '#f59e0b' :
-                        typeUpper.includes('CHARGER') || typeUpper.includes('EV') ? '#06b6d4' : '#64748b';
-
-    const accent = node('rect', {
-      x: pos.x, y: pos.y, width: 6, height: cardHeight, rx: 3,
-      fill: accentColor
-    });
-
-    // Equipment mini icon
-    const iconG = drawMiniIcon(node, d.type, pos.x + 14, pos.y + 14);
-
-    // Title / device label
-    const title = node('text', {
-      x: pos.x + 46, y: pos.y + 26,
-      fill: 'var(--text)', 'font-size': 13, 'font-weight': '700'
-    }, (d.name || d.serial || '').slice(0, 24));
-
-    // Subtitle: Type & model
-    const sub = node('text', {
-      x: pos.x + 46, y: pos.y + 44,
-      fill: 'var(--muted)', 'font-size': 11
-    }, `${d.type || 'DEVICE'} · ${d.model || 'Standard'}`);
-
-    // Status dot & label
-    const statusUpper = (d.status || '').toUpperCase();
-    const statusColor = statusUpper === 'ONLINE' ? '#10b981' :
-                        statusUpper === 'STANDBY' ? '#3b82f6' :
-                        statusUpper === 'ALARM' ? '#ef4444' : '#64748b';
-    const statusDot = node('circle', {
-      cx: pos.x + 20, cy: pos.y + 68, r: 3.5, fill: statusColor
-    });
-    const statusText = node('text', {
-      x: pos.x + 28, y: pos.y + 72,
-      fill: statusColor, 'font-size': 10, 'font-weight': '700'
-    }, statusUpper || 'UNKNOWN');
-
-    // Power measurement badge
-    let powerBadge = null;
-    if (d.power_kw != null && Number.isFinite(Number(d.power_kw))) {
-      const pVal = Number(d.power_kw);
-      const pValStr = `${number(pVal)} kW`;
-      const pGroup = node('g', { class: 'topology-power-badge' });
-      pGroup.append(
-        node('rect', {
-          x: pos.x + cardWidth - 84, y: pos.y + 56, width: 74, height: 22, rx: 6,
-          fill: 'var(--canvas)', stroke: 'var(--line)', 'stroke-width': 1
-        }),
-        node('text', {
-          x: pos.x + cardWidth - 47, y: pos.y + 71,
-          'text-anchor': 'middle', fill: 'var(--text)', 'font-size': 11, 'font-weight': '700'
-        }, pValStr)
-      );
-      powerBadge = pGroup;
+  const deviceStatus=device=>{
+    const label=ui.badge(''),owner=statusView(()=>paintStatusBadge(label,equipmentDisplayStatus(device)));
+    owner.append(label);statusSlots.push(owner);return owner;
+  };
+  const tabs=div('segmented row');
+  const matches=row=>(!types.value||types.value===row.group)&&
+    [row.search,row.device.name,row.device.model,row.device.identity?.model,
+      row.device.serial,row.device.serial_number,row.device.vendor_id,row.device.id]
+      .filter(Boolean).join(' ').toLocaleLowerCase().includes(search.value.trim().toLocaleLowerCase());
+  const choose=(deviceId)=>{
+    if(!labels.has(deviceId))return;
+    // A connected peer can sit outside the current inventory filter.
+    if(!matches(labels.get(deviceId))){search.value='';types.value='';}
+    let parent=hierarchy.nodes.get(deviceId)?.parentId;
+    while(parent){collapsed.delete(parent);parent=hierarchy.nodes.get(parent)?.parentId;}
+    selectedId=deviceId;draw(deviceId);
+  };
+  const inventoryTab=btn(l('Thiết bị','Equipment'),()=>{view='equipment';draw();});
+  const hierarchyTab=btn(l('Phân cấp được báo cáo','Reported hierarchy'),()=>{view='hierarchy';draw();});
+  const connectionsTab=btn(l('Kết nối','Connections'),()=>{view='connections';draw();});
+  tabs.append(inventoryTab,hierarchyTab,connectionsTab);
+  const draw=focusId=>{
+    readingSlots=[];statusSlots=[];
+    inventoryTab.setAttribute('aria-pressed',String(view==='equipment'));
+    hierarchyTab.setAttribute('aria-pressed',String(view==='hierarchy'));
+    connectionsTab.setAttribute('aria-pressed',String(view==='connections'));
+    const rows=catalog.filter(matches);
+    if(!rows.some(row=>row.device.id===selectedId))selectedId=rows[0]?.device.id;
+    const selected=byId.get(selectedId);
+    const selectedLabel=labels.get(selectedId);
+    const links=edges.filter(edge=>edge.source===selectedId||edge.target===selectedId);
+    counts.replaceChildren(e('span',`${rows.length} / ${nodes.length} `+l('thiết bị','equipment')),
+      e('span',`${edges.length} `+l('kết nối đã khai báo','recorded connections')));
+    const canvas=div('system-topology-canvas');
+    if(view==='equipment'){
+      canvas.classList.add('system-topology-inventory');
+      Array.from(new Set(rows.map(row=>row.group))).forEach(type=>{
+        const group=rows.filter(row=>row.group===type);
+        const grid=div('system-equipment-grid',...group.map(row=>{
+          const d=row.device;
+          const item=btn('',()=>choose(d.id),'system-equipment-card');
+          item.dataset.deviceId=d.id;item.setAttribute('aria-pressed',String(d.id===selectedId));
+          item.setAttribute('aria-label',row.label);item.title=row.label;
+          const family = ['storage','bank','battery','rack'].includes(row.group) ? 'battery'
+            : row.group === 'meter' ? 'meter' : row.group === 'logger' ? 'server' : 'device';
+          const symbol=div('system-equipment-symbol',icon(family));
+          symbol.dataset.equipmentGlyph = family;
+          symbol.setAttribute('aria-hidden','true');
+          item.append(div('system-equipment-card-head',symbol,e('span',row.groupLabel)),
+            e('strong',row.title),e('small',[row.serial,row.vendor,d.model||d.identity?.model].filter(Boolean).join(' · ')||'—'),
+            div('system-equipment-card-foot',deviceStatus(d),powerOrSoc(d,equipmentPower)));
+          return item;
+        }));
+        canvas.append(div('system-equipment-group',div('system-group-heading',e('h3',groups.get(type)),e('span',String(group.length))),grid));
+      });
+      if(!rows.length)canvas.append(p(l('Không có thiết bị phù hợp.','No matching equipment.'),'empty-state'));
+    }else if(view==='hierarchy'){
+      canvas.append(equipmentHierarchy(ui,hierarchy,catalog,matches,selectedId,choose,collapsed,draw));
+    }else{
+      const devicePicker=select(rows.map(row=>[row.device.id,row.label]),selectedId);
+      devicePicker.onchange=()=>{
+        selectedId=devicePicker.value;draw();
+        body.querySelector('.system-topology-canvas select')?.focus({preventScroll:true});
+      };
+      canvas.append(field(l('Thiết bị đang xem','Viewing equipment'),devicePicker));
+      if(links.length)canvas.append(connectionDiagram(ui,selected,links,byId,choose,catalog));
+      else canvas.append(div('system-topology-empty',div('system-empty-symbol',icon('network')),e('h3',l('Chưa có kết nối được khai báo','No recorded connections')),
+        p(l('Thiết bị vẫn có trong danh mục. Thêm hồ sơ đấu nối để xem sơ đồ nhánh.','Equipment remains in the inventory. Add connection records to view its branches.')),
+        btn(l('Khai báo kết nối','Record connections'),()=>{state.site=id;go('devices','','topology');})));
     }
-
-    g.append(bg, accent, iconG, title, sub, statusDot, statusText);
-    if (powerBadge) g.append(powerBadge);
-
-    g.onclick = () => deviceDetail(d.id);
-    g.onkeydown = ev => { if (ev.key === 'Enter') deviceDetail(d.id); };
-    svg.append(g);
-  });
-
-  return div(
-    'stack',
-    div('row',
-      field(t('plants'), picker),
-      btn(l('Sửa kết nối', 'Edit connections'), () => { state.site = id; go('devices', '', 'topology'); }),
-      btn(l('Chi tiết nhà máy', 'Plant details'), () => { state.site = id; go('overview'); })
-    ),
-    card(l('Sơ đồ thiết bị đã khai báo', 'Recorded equipment graph'), svg, p(l('Sơ đồ thể hiện danh mục và kết nối đã khai báo; chưa phải bản vẽ điện nghiệm thu.', 'This graph shows recorded equipment and connections; it is not an accepted electrical drawing.'))),
-    card(l('Các đường kết nối', 'Connections'), table([l('Từ', 'From'), l('Đến', 'To'), l('Kiểu kết nối', 'Connection')], data.edges.map(e => [e.source, e.target, e.connection]))),
-    card(l('Thông số thiết bị', 'Equipment readings'), table([t('name'), 'Model', t('status'), 'kW'], data.nodes.map(d => [d.name || d.serial, d.model, d.status, number(d.power_kw)]))),
-    card(l('Kiểm tra điện', 'Electrical checks'), table([l('Hạng mục', 'Check'), t('status'), l('Còn thiếu', 'Missing evidence')], Object.entries(data.validation).map(([k, v]) => [k, v.status, v.reason]))),
-    card(
-      l("Phân định ranh giới điện & Kiến trúc sơ đồ một sợi (SLD Energy Boundaries)", "Electrical Single-Line Diagram (SLD) Bus Architecture & Boundaries"),
-      ui.notice(
-        "Sơ đồ phân định 4 phân vùng điện độc lập: Điểm đấu nối lưới PCC (Công tơ 3 pha Class 0.5S) · Thanh cái AC chính Inverter/Pin · Phụ tải ưu tiên & Máy phát dự phòng ATS · Phụ tải linh hoạt (Trạm sạc EV DLM & Bơm nhiệt SG-Ready).",
-        "SLD defines 4 isolated electrical zones: PCC Grid Boundary (Class 0.5S Meter) · AC Inverter/ESS Main Bus · Critical Backup & Genset ATS · Deferrable Loads (EV DLM & SG-Ready Heat Pump)."
-      ),
-      table(
-        [l("Phân vùng SLD", "SLD Zone"), l("Thiết bị đo đếm / Điều khiển", "Boundary Assets"), l("Chức năng bảo vệ & Ranh giới", "Protection & Boundary Function"), l("Trạng thái nghiệm thu", "Acceptance Gate")],
-        [
-          [l("1. Ranh giới lưới PCC", "1. PCC Grid Boundary"), "3-Phase Smart Meter (SDM630 / DTSU666)", l("Đo đếm 4 góc phần tư, giám sát phát ngược (Zero-Export) và VUF < 2%", "4-Quadrant metering, zero-export CT monitoring, VUF < 2%"), ui.badge(l("ĐÃ XÁC MINH", "VERIFIED"), "good")],
-          [l("2. Thanh cái Inverter & ESS", "2. Inverter & ESS Bus"), "Hybrid Inverter + LFP Battery Storage", l("Điều độ sạc/xả, bảo vệ Volt-Watt P(V), Volt-Var Q(V) và Freq droop", "Battery dispatch, Volt-Watt, Volt-Var, and Freq-Watt regulation"), ui.badge(l("HOẠT ĐỘNG", "ACTIVE"), "good")],
-          [l("3. Phụ tải ưu tiên & Máy phát", "3. Critical Loads & Genset"), "Automatic Transfer Switch (ATS) + Genset 50kW", l("Chuyển mạch vi lưới cô lập (Islanded), chống đọng dầu (Wet Stacking) và Black-Start", "Islanded transition, wet-stacking prevention, and black-start"), ui.badge(l("SẴN SÀNG DỰ PHÒNG", "STANDBY"), "blue")],
-          [l("4. Phụ tải linh hoạt điều phối", "4. Flexible Deferrable Loads"), "EV Fleet Chargers (DLM) + SG-Ready Heat Pump", l("Tự động chuyển mạch 1p/3p, ngắt 80% SOC và hấp thụ dư thừa vào bồn nhiệt", "Dynamic load management, 1p3p switching, 80% SOC cutoff, and thermal buffering"), ui.badge(l("ĐIỀU ĐỘ TỰ ĐỘNG", "OPTIMIZING"), "good")]
-        ]
-      )
-    )
-  );
+    const inspector=div('system-topology-inspector');
+    if(selected){
+      const fact=(label,value)=>div('fact',e('span',label),e('b',value??'—'));
+      inspector.append(e('span',l('THIẾT BỊ ĐANG CHỌN','SELECTED EQUIPMENT'),'eyebrow'),e('h3',selectedLabel.title),deviceStatus(selected),
+        fact(l('Loại thiết bị','Equipment type'),selectedLabel.groupLabel),fact(l('Hãng','Vendor'),selectedLabel.vendor||'—'),fact('Model',equipmentModel(ui,selected)),fact(l('Số sê-ri','Serial number'),selectedLabel.serial||'—'),
+        fact(l('Công suất','Power'),powerOrSoc(selected,equipmentPower)),
+        fact('SOC',powerOrSoc(selected,equipmentSoc)),
+        fact(l('Kết nối đã khai báo','Recorded connections'),String(links.length)),
+        btn(l('Mở chi tiết thiết bị','Open equipment details'),()=>deviceDetail(selected.id),'primary'));
+      if(links.length&&view==='equipment')inspector.append(btn(l('Xem nhánh kết nối','View connections'),()=>{view='connections';draw();}));
+      const note=e('details','','system-topology-source');
+      note.append(e('summary',l('Nguồn và trạng thái','Source & status')),p(l('PV và SOC chuẩn hóa chỉ hiển thị khi số đo còn hiệu lực. AC, công suất pin và SOC hãng báo cáo thuộc đúng thiết bị đang xem và ẩn khi bản nhận hết hạn; thời điểm đo nguồn chưa được xác minh. Dấu — là chưa có số liệu hợp lệ, không đồng nghĩa thiết bị tắt.',
+        'Normalized PV and SOC appear only while their readings are valid. Vendor-reported AC, battery power and SOC belong to the selected device and hide when their receipt expires; source measurement time is unverified. — means no valid reading, not powered off.'),'field-help'));
+      inspector.append(note);
+      inspector.append(div('fact',e('span',l('Kết nối tài khoản Cloud','Cloud account connection')),
+        accountConnectionBadge(ui,()=>selected.account_connection)));
+    }else inspector.append(p(l('Chọn thiết bị để xem chi tiết.','Select equipment to inspect.')));
+    const prior=focusId||body.querySelector('[data-device-id]:focus')?.dataset.deviceId;
+    body.replaceChildren(canvas,inspector);
+    if(prior){
+      const target=Array.from(body.querySelectorAll('[data-device-id]')).find(el=>el.dataset.deviceId===prior&&!el.closest('[hidden]'));
+      if(target){
+        if(target.getAttribute('role')==='treeitem')target.tabIndex=0;
+        target.focus({preventScroll:true});
+      }else body.querySelector('[role="treeitem"][tabindex="0"]')?.focus({preventScroll:true});
+    }
+  };
+  search.oninput=()=>draw();types.onchange=()=>draw();draw();
+  const records=e('details','','system-topology-records');
+  function renderRecords(snapshot){
+    records.replaceChildren(e('summary',l('Hồ sơ kết nối','Connection records')+` · ${snapshot.records?.length||0}`),
+      edges.length?table([l('Thiết bị','Equipment'),l('Kết nối với','Connected to'),l('Loại','Type')],edges.map(edge=>[labels.get(edge.source).label,labels.get(edge.target).label,connectionLabel(edge)])):p(l('Chưa có đường kết nối trong hồ sơ.','No connections recorded.')));
+    if(snapshot.unresolved_connection_count)records.append(p(`${snapshot.unresolved_connection_count} `+l('kết nối cần kiểm tra lại thiết bị trong hồ sơ.','connections require checking the equipment records.'),'field-help'));
+  }
+  renderRecords(data);
+  const checks=e('details','','system-topology-records');
+  checks.append(e('summary',l('Kiểm tra điện','Electrical checks')),table([l('Hạng mục','Check'),t('status')],Object.entries(data.validation||{}).map(([key,value])=>[
+    ({dc_ac_ratio:l('Tỷ lệ DC/AC','DC/AC ratio'),rs485_bus:l('Đường truyền RS485','RS485 bus'),phase_balance:l('Cân bằng ba pha','Three-phase balance')})[key]||key,t(value.status||'UNKNOWN')])));
+  const inventoryNotice=div('row-wrap topology-inventory-change',
+    p(l('Có thiết bị đổi định danh. Tải lại danh mục để xem quan hệ mới.',
+      'An equipment identity changed. Reload inventory to review its new relationships.'), 'field-help'),
+    btn(l('Tải lại danh mục','Reload inventory'),()=>ui.render(),'secondary'));
+  inventoryNotice.hidden=true;
+  inventoryNotice.setAttribute('role','status');
+  const root=div('stack system-topology',div('system-topology-toolbar',field(t('plants'),picker),field(l('Tìm thiết bị','Find equipment'),search),field(l('Loại thiết bị','Equipment type'),types)),
+    div('system-topology-header',div('stack gap-none',e('h2',data.site?.name||l('Sơ đồ hệ thống','System diagram')),counts),tabs),inventoryNotice,body,records,checks);
+  const identity=d=>JSON.stringify([d.type,d.integration_id,d.vendor_id,d.serial,d.serial_number]);
+  const mountedIdentities=new Map(nodes.map(device=>[device.id,identity(device)]));
+  const retiredIds=new Set();
+  attachSystemReadingRefresh(ui,root,{siteIds:[id],topics:['telemetry','devices','plants','collection'],
+    load:()=>api('/sites/'+encodeURIComponent(id)+'/topology-detail'),
+    apply:next=>{
+      if(next.site?.id!==id||!Array.isArray(next.nodes)||new Set(next.nodes.map(d=>d.id)).size!==next.nodes.length||
+          next.nodes.some(d=>d.site_id!==id))throw new Error('invalid_topology_snapshot');
+      // A new identity must not inherit a hierarchy or recorded edge keyed by
+      // the old ID. A full reload binds the inventory and its relationships together.
+      const incoming = new Map();
+      for (const device of next.nodes) {
+        const signature = identity(device);
+        if (mountedIdentities.has(device.id) && mountedIdentities.get(device.id) !== signature) {
+          retiredIds.add(device.id);
+        }
+        if (!retiredIds.has(device.id)) {
+          mountedIdentities.set(device.id, signature);
+          incoming.set(device.id, device);
+        }
+      }
+      inventoryNotice.hidden = !retiredIds.size;
+      const nextEdges=visibleEdges(next,incoming);
+      const inventoryChanged=nodes.length!==incoming.size||nodes.some(device=>!incoming.has(device.id));
+      const nextHierarchy=hierarchyIndex(next.equipment_hierarchy,id,new Set(incoming.keys()));
+      const hierarchyChanged=JSON.stringify([...hierarchy.nodes.values()])!==JSON.stringify([...nextHierarchy.nodes.values()])||
+        hierarchy.truncated!==nextHierarchy.truncated;
+      hierarchy=nextHierarchy;
+      if(inventoryChanged||JSON.stringify(edges)!==JSON.stringify(nextEdges)){
+        const sourceOpen=body.querySelector('.system-topology-source')?.open;
+        if(selectedId&&!incoming.has(selectedId))selectedId=null;
+        nodes=[...incoming.values()];byId=incoming;edges=nextEdges;
+        catalog=equipmentCatalog(nodes,plants);labels=new Map(catalog.map(row=>[row.device.id,row]));
+        groups=catalogGroups();
+        const type=types.value;
+        types.replaceChildren(...select([['',l('Tất cả thiết bị','All equipment')],...groups]).children);
+        types.value=groups.has(type)?type:'';
+        renderRecords(next);
+        draw();
+        const source=body.querySelector('.system-topology-source');
+        if(source&&sourceOpen)source.open=true;
+        return;
+      }
+      nodes.forEach(device=>{
+        const latest=incoming.get(device.id);
+        ['power_kw','soc_pct','reading_channels','vendor_report','vendor_receipt','account_connection'].forEach(key=>{
+          device[key]=latest[key]??null;
+        });
+        device.status=latest.status||'UNKNOWN';
+      });
+      readingSlots.forEach(({slot,device,render})=>slot.replaceChildren(render(ui,device)));
+      statusSlots.forEach(owner=>owner.render());
+      body.querySelectorAll('.system-link-node').forEach(node=>{
+        node.querySelector('.system-svg-status').textContent=equipmentStatusLabel(byId.get(node.dataset.deviceId));
+      });
+      // Qualification can disappear after a binding/credential ABA or discovery
+      // retirement. Reconcile structure only when it changes, retaining search,
+      // type, selection, expansion and keyboard focus on surviving inventory.
+      if(hierarchyChanged&&view==='hierarchy')draw();
+    }});
+  return root;
 }

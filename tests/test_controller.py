@@ -8,6 +8,7 @@ from cryptography.fernet import Fernet
 from solar_fleet.controller import Controller
 from solar_fleet.domain import SafetyError
 from solar_fleet.security import Vault
+from solar_fleet.vendor_errors import VendorRequestError
 
 
 @pytest.mark.parametrize("change", ["disable", "replace", "site", "site_row", "binding", "missing", "aba", "unchanged", "unrelated", "heartbeat", "heartbeat_missing"])
@@ -65,6 +66,29 @@ async def test_poll_revalidates_snapshot_after_latest_wait(store, change):
         assert store.report_samples(device["id"]) == []
         assert store.get("device", device["id"]) == snapshot
         assert store.get("integration_state", "sim")["error"] == "poll_context_changed"
+
+
+async def test_failed_collection_keeps_bounded_vendor_diagnostic(store):
+    config = {"id": "sim", "vendor": "Deye", "enabled": True, "region": "eu"}
+    store.put("integration", config["id"], config)
+    controller = Controller(store, Vault(store, Fernet.generate_key()))
+    adapter = SimulatedDiscovery()
+    controller.adapters[config["id"]] = adapter
+    await controller.discover(config, adapter)
+
+    async def reject(_serials):
+        raise VendorRequestError("vendor_request_failed", stage="BUSINESS_RESPONSE",
+                                 http_status=200, vendor_code="private response text")
+
+    adapter.latest = reject
+    await controller.poll()
+    state = store.get("integration_state", config["id"])
+    assert state["state"] == "ERROR" and state["read_stage"] == "LATEST"
+    assert state["vendor_diagnostic"] == {
+        "operation": "VENDOR_REQUEST", "stage": "BUSINESS_RESPONSE", "http_status": 200,
+        "vendor_code": None, "code_state": "UNRECOGNIZED",
+    }
+    assert not store.list("latest")
 
 
 @pytest.mark.parametrize("pause", ["stations", "devices"])
@@ -270,7 +294,7 @@ async def test_invalid_discovery_rolls_back_inventory(store):
         assert store.list(kind) == []
 
 
-@pytest.mark.parametrize("failure", ["foreign", "malformed", "write", "unchanged"])
+@pytest.mark.parametrize("failure", ["foreign", "duplicate", "malformed", "write", "unchanged"])
 async def test_latest_batch_is_atomic(store, monkeypatch, failure):
     config = {"id": "sim", "vendor": "Deye", "enabled": True, "region": "eu"}
     store.put("integration", "sim", config)
@@ -285,6 +309,8 @@ async def test_latest_batch_is_atomic(store, monkeypatch, failure):
         rows = await original(serials)
         if failure == "foreign":
             rows.append(rows[0] | {"deviceSn": "FOREIGN"})
+        elif failure == "duplicate":
+            rows.append(rows[0] | {"dataList": [{"key": "sim-PV", "value": 999, "unit": "kW"}]})
         elif failure == "malformed":
             rows.append(None)
         return rows
@@ -412,6 +438,66 @@ async def test_discovery_and_ingestion_preserve_unknown_identity_and_native_prov
     assert latest["samples"][0]["metric"] == "deye.sim-PV" and latest["samples"][0]["quality"] == "UNVERIFIED"
 
 
+async def test_collector_inventory_clock_is_scoped_and_separate_from_telemetry(store):
+    from datetime import timedelta
+
+    from solar_fleet.domain import utcnow
+
+    config = {"id": "sim", "vendor": "Deye", "enabled": True, "region": "eu", "credential_revision": 1}
+    store.put("integration", "sim", config)
+    controller = Controller(store, Vault(store, Fernet.generate_key()))
+    clock = int((utcnow() - timedelta(minutes=20)).timestamp())
+
+    class CollectorInventory(SimulatedDiscovery):
+        async def devices(self, id):
+            return [
+                {"deviceSn": "COLLECTOR", "deviceType": "COLLECTOR", "collectionTime": clock},
+                {"deviceSn": "FUTURE", "deviceType": "COLLECTOR", "collectionTime": clock + 3600},
+            ]
+
+        async def latest(self, serials):
+            return []
+
+    controller.adapters["sim"] = CollectorInventory()
+    await controller.poll()
+    devices = {device.vendor_id: device for device in controller.devices()}
+    collector = devices["COLLECTOR"]
+    found = controller.inventory_observation(collector)
+    assert found["source"] == "VENDOR_INVENTORY"
+    assert found["source_timestamp"] == collector.last_seen.isoformat()
+    assert found["source_timestamp"] < found["received_at"]
+    assert controller.collection_receipt(collector) is None
+    assert controller.inventory_observation(devices["FUTURE"]) is None
+    store.put("integration", "sim", {**config, "credential_revision": 2})
+    assert controller.inventory_observation(collector) is None
+
+
+async def test_discovery_retains_typed_station_connection_with_account_revision(store):
+    config = {"id": "sim", "vendor": "Deye", "enabled": True, "region": "eu", "credential_revision": 4}
+    store.put("integration", "sim", config)
+    controller = Controller(store, Vault(store, Fernet.generate_key()))
+    with store.transaction():
+        controller._persist_discovery(config, [
+            ({"id": 1, "name": "Online", "connectionStatus": "NORMAL", "installedCapacity": 111}, []),
+            ({"id": 2, "name": "Partial", "connectionStatus": "PARTIAL_OFFLINE"}, []),
+            ({"id": 3, "name": "Offline", "connectionStatus": "ALL_OFFLINE"}, []),
+            ({"id": 4, "name": "Unconfigured", "connectionStatus": "NO_DEVICE"}, []),
+            ({"id": 5, "name": "Unknown", "connectionStatus": ["NORMAL"]}, []),
+        ])
+    rows = sorted(store.list("site"), key=lambda row: row["vendor_id"])
+    for row, state in zip(rows[:4], ("ONLINE", "PARTIAL_OFFLINE", "OFFLINE", "INCOMPLETE"), strict=True):
+        assert row["reported_connection"] == {
+            "state": state, "received_at": row["discovered_at"], "credential_revision": 4,
+        }
+    assert "reported_connection" not in rows[4]
+    from solar_fleet.operational_views import OperationalViews
+    view = OperationalViews(controller).display_site(rows[0]["id"], {})
+    assert view["capacity_kwp"] == 111
+    assert view["metadata_sources"]["capacity_kwp"] == "VENDOR_REPORTED"
+    store.put("site_profile", rows[0]["id"], {"capacity_kwp": 100})
+    assert OperationalViews(controller).display_site(rows[0]["id"], {})["capacity_kwp"] == 100
+
+
 @pytest.mark.parametrize("change", [
     "row_device", "row_site", "row_binding", "legacy", "sample_device", "sample_binding",
     "sample_source", "disabled", "binding_disabled", "binding_site", "vendor", "stale_device", "unchanged",
@@ -475,3 +561,45 @@ async def test_same_hardware_in_two_accounts_has_one_identity_and_two_bindings(s
     assert len(store.list("site")) == 1
     assert len(store.list("binding")) == 2
     assert store.list("device")[0]["integration_id"] == "account-a"
+
+
+async def test_station_report_rotation_covers_nine_sites_even_when_a_read_fails_and_receipts_expire(store, monkeypatch):
+    from solar_fleet.domain import VendorError
+    from solar_fleet.integration import StationReport
+
+    class FleetDiscovery(SimulatedDiscovery):
+        async def stations(self):
+            return [{"id": station, "name": f"SIM-SITE-{station}"} for station in range(1, 10)]
+
+        async def devices(self, station):
+            return [{"deviceSn": f"SIM-INV-{station}", "deviceType": "INVERTER", "connectStatus": 1}]
+
+        async def latest(self, serials):
+            return []
+
+        async def station_report(self, station_id):
+            selected.append(station_id)
+            if len(selected) == 1:
+                raise VendorError("fixture_station_unavailable")
+            return StationReport(station_id=station_id, power={"pv_w": 0})
+
+    selected = []
+    config = {"id": "sim", "vendor": "Deye", "enabled": True, "region": "eu"}
+    store.put("integration", "sim", config)
+    controller = Controller(store, Vault(store, Fernet.generate_key()))
+    controller.adapters["sim"] = FleetDiscovery()
+    original_get = store.get
+
+    def get(kind, id):
+        return None if kind == "station_report" else original_get(kind, id)
+
+    monkeypatch.setattr(store, "get", get)
+    monkeypatch.setattr("solar_fleet.controller.collection_due", lambda *args, **kwargs: True)
+    for index in range(3):
+        controller.last_poll = 0
+        await controller.poll()
+        assert len(selected) == (index + 1) * 3
+    assert len(selected) == 9 and set(selected) == {str(n) for n in range(1, 10)}
+    controller.last_poll = 0
+    await controller.poll()
+    assert selected[9:12] == selected[:3]

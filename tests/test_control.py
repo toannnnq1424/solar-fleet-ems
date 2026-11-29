@@ -560,3 +560,57 @@ def test_tou_missing_readback_field_fails_verification(missing_field):
         expected={"timeUseSettingItems": [expected_slot]},
         intent="SET_TOU",
     )
+
+
+@pytest.mark.parametrize('value', [None, float('inf'), float('-inf'), float('nan')])
+def test_readback_rejects_unknown_or_nonfinite_even_when_equal(value):
+    from solar_fleet.control import verify_semantic_readback
+    assert not verify_semantic_readback({'value': value}, {'value': value}, '')
+
+
+@pytest.mark.parametrize('field', ['target_soc', 'power_w'])
+@pytest.mark.parametrize('value', [float('nan'), float('inf'), 'NaN', 'Infinity', True])
+def test_tou_numeric_readback_rejects_nonfinite_and_boolean(field, value):
+    from solar_fleet.control import verify_semantic_readback
+    expected = {'time': '01:00', field: 1}
+    actual = {**expected, field: value}
+    assert not verify_semantic_readback({'tou_schedule': [actual]}, {'tou_schedule': [expected]}, 'SET_TOU')
+
+
+@pytest.mark.parametrize('actual', [{}, {'mode': 'other'}, {'mode': True}])
+def test_tou_unknown_requested_fields_are_not_ignored(actual):
+    from solar_fleet.control import verify_semantic_readback
+    expected = {'time': '01:00', 'mode': 1}
+    assert not verify_semantic_readback({'tou_schedule': [{'time': '01:00', **actual}]},
+                                      {'tou_schedule': [expected]}, 'SET_TOU')
+
+
+def test_tou_alias_conflicts_and_empty_expectation_cannot_verify():
+    from solar_fleet.control import verify_semantic_readback
+    slot = {'time': '01:00', 'target_soc': 50, 'soc': 20}
+    assert not verify_semantic_readback({'tou_schedule': [slot]}, {'tou_schedule': [slot]}, 'SET_TOU')
+    assert not verify_semantic_readback({}, {}, '')
+    assert not verify_semantic_readback({'value': True}, {'value': 1}, '')
+    assert verify_semantic_readback({'tou_schedule': [{'time': '01:00', 'mode': 1}]},
+                                    {'tou_schedule': [{'time': '01:00', 'mode': 1}]}, 'SET_TOU')
+
+
+@pytest.mark.asyncio
+async def test_boolean_echo_cannot_verify_numeric_command_or_trigger_retry(store, device, operator, capability):
+    engine, sim = setup(store, device, operator, capability)
+    original = sim.send
+    async def send(call, *, before_send):
+        ack = await original(call, before_send=before_send)
+        sim.value = True
+        return ack
+    sim.send = send
+    plan = await engine.preview(operator, device.id, capability.intent, {'value': 1})
+    await engine.confirm(operator, plan.id, plan.digest, 'sim-boolean-readback-001')
+    await settle(engine)
+    row = store.command(plan.id)
+    assert row['status'] == 'TIMEOUT'
+    assert row['error'] == 'readback_mismatch_reconcile_required'
+    assert sim.sent == 1
+    await engine.confirm(operator, plan.id, plan.digest, 'sim-boolean-readback-001')
+    await settle(engine)
+    assert sim.sent == 1

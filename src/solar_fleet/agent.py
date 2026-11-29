@@ -3,22 +3,30 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import hashlib
 import hmac
 import json
 import logging
 import os
 import sqlite3
+import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
 from fastapi import Depends, HTTPException, Request
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 
-from .adapters.local_daemon import LocalAgentDaemon, LocalDeviceConfig, PollFailure, PollResult
-from .domain import Model, Sample, Source, utcnow
+from .adapters.local_daemon import (
+    LocalAgentDaemon,
+    LocalDeviceConfig,
+    PollFailure,
+    PollResult,
+    resolve_local_device_port,
+)
+from .domain import Device, DeviceIdentity, Model, Sample, Source, utcnow
 from .storage import encoded
 
 logger = logging.getLogger(__name__)
@@ -51,12 +59,23 @@ class LocalDeviceCreate(Model):
     site_id: str = Field(default="default", max_length=100)
     transport: str = Field(pattern=r"^(modbus_tcp|solarman_v5|goodwe_udp|eybond_local|sunsynk_local)$")
     address: str = Field(min_length=1, max_length=255)
-    port: int = Field(default=502, ge=1, le=65535)
+    port: int | None = Field(default=None, strict=True, ge=1, le=65535)
     vendor: str = Field(min_length=1, max_length=50)
     model_series: str = Field(default="", max_length=50)
     unit_id: int = Field(default=1, ge=1, le=255)
-    logger_serial: int | None = None
+    logger_serial: int | None = Field(default=None, strict=True)
     poll_interval_s: float = Field(default=30.0, ge=1.0, le=3600.0)
+
+    @model_validator(mode="after")
+    def validate_transport_port(self):
+        # Validate before persistence/registration; retain None until the
+        # selected transport constructs its reader or reports its effective port.
+        resolve_local_device_port(self.transport, self.port)
+        return self
+
+
+def local_collector_id(site_id):
+    return "local-daemon-" + hashlib.sha256(site_id.encode()).hexdigest()[:32]
 
 
 def _persist_local_snapshot(store, result: PollResult):
@@ -65,75 +84,46 @@ def _persist_local_snapshot(store, result: PollResult):
     if not snapshot or not snapshot.points:
         return
     now = utcnow()
-    agent_id = "local-daemon"
-    cfg = store.get("local_device", device_id) or {}
-    site_id = cfg.get("site_id", "default")
-
-    # Ensure agent entity exists in store
-    agent = store.get("agent", agent_id)
-    if not agent:
-        store.put("agent", agent_id, {
-            "id": agent_id,
-            "site_id": site_id,
-            "enabled": True,
-            "device_ids": [device_id],
-            "last_sequence": 0,
-            "token_hash": "",
-        })
-    elif device_id not in agent.get("device_ids", []):
-        agent["device_ids"].append(device_id)
-        store.put("agent", agent_id, agent)
-
+    cfg = store.get("local_device", device_id)
+    device = store.get("device", device_id)
+    if (not cfg or not cfg.get("enabled", True) or not device or cfg["site_id"] != device["site_id"]
+            or result.revision != cfg.get("revision")):
+        return
+    site_id = cfg["site_id"]
+    agent_id = local_collector_id(site_id)
     samples = []
-    for metric, (val, unit) in snapshot.points.items():
-        if val is None or not isinstance(val, (int, float)):
+    for metric, (value, unit) in snapshot.points.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
             continue
         try:
-            sample = Sample(
-                device_id=device_id,
-                metric=metric,
-                value=float(val),
-                unit=unit,
-                source=Source.AGENT,
-                source_timestamp=snapshot.timestamp or now,
-                received_at=now,
-                quality="GOOD" if snapshot.online else "UNVERIFIED",
-                binding_id=agent_id,
-                evidence_ids=[],
-            )
-            samples.append(sample)
-        except Exception:
+            samples.append(Sample(
+                device_id=device_id, metric=metric, value=value, unit=unit,
+                source=Source.AGENT, source_timestamp=(
+                    snapshot.timestamp if snapshot.freshness_state == "MEASURED" else None
+                ),
+                received_at=now, quality="UNVERIFIED", binding_id=agent_id,
+            ))
+        except ValueError:
             continue
-
     if not samples:
         return
 
-    try:
+    with store.transaction():
+        agent = store.get("agent", agent_id) or {
+            "id": agent_id, "site_id": site_id, "enabled": True, "device_ids": [],
+            "last_sequence": 0, "token_hash": "", "local_collector": True,
+        }
+        if not agent.get("local_collector") or agent["site_id"] != site_id or not agent["enabled"]:
+            return
+        if device_id not in agent["device_ids"]:
+            agent["device_ids"].append(device_id)
+            store.put("agent", agent_id, agent)
         store.add_samples(samples)
-        latest_key = f"{agent_id}:{device_id}"
-        latest = store.get("agent_latest", latest_key) or {"samples": []}
-        by_metric = {s["metric"]: s for s in latest.get("samples", [])}
-        for s in samples:
-            by_metric[s.metric] = s.model_dump(mode="json")
-        store.put(
-            "agent_latest",
-            latest_key,
-            {
-                "device_id": device_id,
-                "agent_id": agent_id,
-                "site_id": site_id,
-                "samples": list(by_metric.values()),
-                "received_at": now.isoformat(),
-            },
-        )
-        device = store.get("device", device_id)
-        if device:
-            device["last_seen"] = now.isoformat()
-            device["online"] = snapshot.online
-            store.put("device", device_id, device)
-    except Exception as exc:
-        import logging
-        logging.getLogger(__name__).warning("Failed to persist local snapshot for %s: %s", device_id, exc)
+        store.put("agent_latest", f"{agent_id}:{device_id}", {
+            "device_id": device_id, "agent_id": agent_id, "site_id": site_id,
+            "local_revision": result.revision, "samples": [s.model_dump(mode="json") for s in samples],
+            "received_at": now.isoformat(),
+        })
 
 
 def install_agent(app, controller, user=None, admin=None):
@@ -186,12 +176,13 @@ def install_agent(app, controller, user=None, admin=None):
             if body.sequence != row["last_sequence"] + 1:
                 raise HTTPException(409, "agent_sequence_conflict")
             store.add_samples(samples)
-            for device_id in {s.device_id for s in samples}:
+            by_device = {}
+            for sample in samples:
+                by_device.setdefault(sample.device_id, []).append(sample)
+            for device_id, observations in by_device.items():
                 latest = store.get("agent_latest", body.agent_id + ":" + device_id) or {"samples": []}
                 by_metric = {s["metric"]: s for s in latest["samples"]}
-                for sample in samples:
-                    if sample.device_id != device_id:
-                        continue
+                for sample in observations:
                     previous = by_metric.get(sample.metric)
                     if not previous or sample.source_timestamp >= datetime.fromisoformat(
                         previous["source_timestamp"]
@@ -254,21 +245,18 @@ def install_agent(app, controller, user=None, admin=None):
     )
     app.state.local_daemon = daemon
 
+    def config_for(row):
+        fields = LocalDeviceCreate.model_fields
+        return LocalDeviceConfig(**{key: value for key, value in row.items() if key in fields and key != "site_id"},
+                                 revision=row.get("revision"))
+
+    configuration_lock = asyncio.Lock()
+
     for row in store.list("local_device"):
         if row.get("enabled", True):
             dev_id = row.get("device_id", "unknown")
             try:
-                daemon.add_device(LocalDeviceConfig(
-                    device_id=dev_id,
-                    transport=row["transport"],
-                    address=row["address"],
-                    port=row["port"],
-                    vendor=row["vendor"],
-                    model_series=row.get("model_series", ""),
-                    unit_id=row.get("unit_id", 1),
-                    logger_serial=row.get("logger_serial"),
-                    poll_interval_s=row.get("poll_interval_s", 30.0),
-                ))
+                daemon.add_device(config_for(row))
             except Exception as exc:
                 logger.error("Failed to register local device %s on startup: %s", dev_id, exc)
                 daemon._failure_log.append(PollFailure(
@@ -297,6 +285,10 @@ def install_agent(app, controller, user=None, admin=None):
             if who and hasattr(who, "can_access") and not who.can_access(dev.get("site_id", "default")):
                 continue
             item = dict(dev)
+            try:
+                item["effective_port"] = resolve_local_device_port(dev.get("transport"), dev.get("port"))
+            except ValueError:
+                item["effective_port"] = None
             item["status"] = statuses.get(dev["device_id"], {})
             result.append(item)
         return result
@@ -305,71 +297,62 @@ def install_agent(app, controller, user=None, admin=None):
     async def create_or_update_local_device(body: LocalDeviceCreate, who=Depends(user) if user else None):
         if admin and who:
             await admin(who)
-        config = LocalDeviceConfig(
-            device_id=body.device_id,
-            transport=body.transport,
-            address=body.address,
-            port=body.port,
-            vendor=body.vendor,
-            model_series=body.model_series,
-            unit_id=body.unit_id,
-            logger_serial=body.logger_serial,
-            poll_interval_s=body.poll_interval_s,
-        )
-        stored_dict = body.model_dump(mode="json")
-        stored_dict["enabled"] = True
-        store.put("local_device", body.device_id, stored_dict)
-
-        existing_dev = store.get("device", body.device_id)
-        from .domain import Device, DeviceIdentity
-        if not existing_dev:
-            d = Device(
-                id=body.device_id,
-                site_id=body.site_id,
-                integration_id="LOCAL",
-                vendor_id=body.vendor,
-                type="inverter",
-                identity=DeviceIdentity(vendor=body.vendor, model=body.model_series or "Local Inverter"),
-                name=f"{body.vendor.capitalize()} {body.model_series}".strip(),
-            )
-            store.put("device", body.device_id, d.model_dump(mode="json"))
-        else:
-            # Reconcile existing canonical Device with local_device configuration:
-            # Keep site_id, vendor_id, model, and identity synchronized
-            dev_obj = Device.model_validate(existing_dev)
-            updated_identity = DeviceIdentity(
-                vendor=body.vendor,
-                model=body.model_series or dev_obj.identity.model or "Local Inverter",
-                firmware=dev_obj.identity.firmware,
-            )
-            reconciled = dev_obj.model_copy(
-                update={
-                    "site_id": body.site_id,
-                    "vendor_id": body.vendor,
-                    "identity": updated_identity,
-                    "integration_id": "LOCAL",
-                }
-            )
-            store.put("device", body.device_id, reconciled.model_dump(mode="json"))
-
-        if body.device_id not in daemon._pollers:
-            daemon.add_device(config)
-
+        if who and not who.can_access(body.site_id):
+            raise HTTPException(403, "site_scope_denied")
+        if not store.get("site", body.site_id):
+            raise HTTPException(404, "site_not_found")
+        if body.transport == "solarman_v5" and not (
+            body.logger_serial is not None and 1 <= body.logger_serial <= 0xFFFFFFFF
+        ):
+            raise HTTPException(422, "local_solarman_logger_serial_required")
+        async with configuration_lock:
+            existing = store.get("device", body.device_id)
+            previous = store.get("local_device", body.device_id)
+            for row in (existing, previous):
+                if row and row["site_id"] != body.site_id:
+                    if who and not who.can_access(row["site_id"]):
+                        raise HTTPException(403, "site_scope_denied")
+                    raise HTTPException(409, "local_device_site_mismatch")
+            if existing and existing["identity"]["vendor"].casefold() != body.vendor.casefold():
+                raise HTTPException(409, "local_device_vendor_mismatch")
+            stored = body.model_dump(mode="json") | {"enabled": True}
+            if previous and all(previous.get(key) == value for key, value in stored.items()):
+                return {"status": "ok", "device_id": body.device_id}
+            stored["revision"] = uuid.uuid4().hex
+            config = config_for(stored)
+            await daemon.remove_device(body.device_id)
+            try:
+                with store.transaction():
+                    store.put("local_device", body.device_id, stored)
+                    if not existing:
+                        device = Device(
+                            id=body.device_id, site_id=body.site_id, integration_id="LOCAL",
+                            vendor_id=body.vendor, type="inverter",
+                            identity=DeviceIdentity(vendor=body.vendor, model=body.model_series or "Local Inverter"),
+                            name=f"{body.vendor.capitalize()} {body.model_series}".strip(),
+                        )
+                        store.put("device", body.device_id, device.model_dump(mode="json"))
+                    daemon.add_device(config)
+            except Exception:
+                await daemon.remove_device(body.device_id)
+                if previous and previous.get("enabled", True):
+                    daemon.add_device(config_for(previous))
+                raise
         return {"status": "ok", "device_id": body.device_id}
 
     @app.post("/api/agent/devices/{device_id}/poll")
     async def poll_local_device(device_id: str, who=Depends(user) if user else None):
-        if who and hasattr(who, "can_access"):
+        async with configuration_lock:
             dev_entry = store.get("local_device", device_id)
-            if dev_entry and not who.can_access(dev_entry.get("site_id", "default")):
+            if who and dev_entry and not who.can_access(dev_entry["site_id"]):
                 raise HTTPException(403, "site_scope_denied")
-        poller = daemon._pollers.get(device_id)
-        if not poller:
-            raise HTTPException(404, "local_device_not_active")
-        res = await poller.poll_once()
+            poller = daemon._pollers.get(device_id)
+            if not poller or not dev_entry or not dev_entry.get("enabled", True):
+                raise HTTPException(404, "local_device_not_active")
+            res = await poller.poll_once()
         if not res:
             return {"status": "failed", "device_id": device_id}
-        _persist_local_snapshot(store, res)
+
         return {
             "status": "success",
             "device_id": device_id,
@@ -382,11 +365,13 @@ def install_agent(app, controller, user=None, admin=None):
     async def delete_local_device(device_id: str, who=Depends(user) if user else None):
         if admin and who:
             await admin(who)
-        await daemon.remove_device(device_id)
-        row = store.get("local_device", device_id)
-        if row:
-            row["enabled"] = False
-            store.put("local_device", device_id, row)
+        async with configuration_lock:
+            row = store.get("local_device", device_id)
+            if who and row and not who.can_access(row["site_id"]):
+                raise HTTPException(403, "site_scope_denied")
+            if row and row.get("enabled", True):
+                store.put("local_device", device_id, row | {"enabled": False, "revision": uuid.uuid4().hex})
+                await daemon.remove_device(device_id)
         return {"status": "ok", "device_id": device_id}
 
 
@@ -479,7 +464,7 @@ def main():
         "collect-solarman", help="Read explicit reviewed register blocks and queue raw values"
     )
     local.add_argument("--profile", type=Path, required=True)
-    model = sub.add_parser("collect-model", help="Read selected fields from a pinned community model profile")
+    model = sub.add_parser("collect-model", help="Read selected fields from a pinned model profile")
     model.add_argument("--profile", type=Path, required=True)
     ha = sub.add_parser("collect-home-assistant", help="Read selected HA sensors; token from SOLAR_HA_TOKEN")
     ha.add_argument("--profile", type=Path, required=True)

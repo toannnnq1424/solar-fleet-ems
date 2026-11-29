@@ -6,7 +6,7 @@ Kiểm tra ngày 04/10/2026. [Checklist và mẫu thư](vendor-api-access-guide-
 
 1. Mở [Sungrow Developer Portal](https://developer-api.isolarcloud.com/).
 2. Đăng ký tài khoản developer và gửi yêu cầu duyệt.
-3. Nộp thông tin ứng dụng và nhu cầu API qua mục Applications.
+3. Nộp thông tin ứng dụng qua **Applications**, khai vùng và yêu cầu **Monitoring** cùng **Grid control** cho trạm thử được ủy quyền. Xác nhận gói nào có các năng lực này.
 4. Sau duyệt, portal cấp AppKey. Trang công khai cũng mô tả OAuth 2.0 và các gói API.
 5. Chưa rõ loại khóa/vùng/luồng ủy quyền thì hỏi đầu mối international trên portal: `lifulang@sungrowpower.com`.
 

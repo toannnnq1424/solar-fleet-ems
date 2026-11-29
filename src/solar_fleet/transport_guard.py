@@ -1,4 +1,4 @@
-"""Task-local authority for guarded reads; never store request guards on adapters."""
+"""Task-local authority at I/O boundaries; never store guards on adapters."""
 
 from contextvars import ContextVar
 from typing import Awaitable, Callable, TypeVar
@@ -12,13 +12,17 @@ def check_transport_guard() -> None:
         guard()
 
 
-async def guarded_read(guard: Callable[[], None], read: Callable[..., Awaitable[T]], *args, **kwargs) -> T:
+async def guarded_call(guard: Callable[[], None], call: Callable[..., Awaitable[T]], *args, **kwargs) -> T:
     """Compose nested authority and always restore context, including cancellation."""
     token = _guards.set((*_guards.get(), guard))
     try:
         check_transport_guard()
-        result = await read(*args, **kwargs)
+        result = await call(*args, **kwargs)
         check_transport_guard()
         return result
     finally:
         _guards.reset(token)
+
+
+# Existing readers keep their public API; both use the same task-local guard.
+guarded_read = guarded_call

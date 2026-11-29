@@ -15,13 +15,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import socket
-import struct
-import time
 
+from ..domain import VendorError
 from .interfaces import TelemetrySnapshot
-from .modbus_local import _plan_read_blocks
-from .modbus_profiles import decode_registers, get_exact_profile, get_register_map
+from .modbus_local import _plan_read_blocks, read_tcp_frame
+from .modbus_profiles import decode_registers, get_exact_profile, get_function_code, get_register_map
 from .solarman_v5 import SolarmanV5Frame
 
 logger = logging.getLogger(__name__)
@@ -74,71 +72,28 @@ class SolarmanV5Poller:
         self.request_delay = request_delay
         self.exact_profile = exact_profile
 
-    def _blocking_request(self, register_address: int, count: int) -> list[int] | None:
-        """Send a V5-encapsulated Modbus read and return raw register values."""
+    async def _read_register_block(self, register_address: int, count: int, function_code: int):
+        """Read one Modbus block through the logger and honor poller cancellation."""
         try:
-            frame = SolarmanV5Frame.encode_read_holding_registers(
-                logger_serial=self.logger_serial,
-                slave_id=self.unit_id,
-                start_register=register_address,
-                quantity=count,
+            frame = SolarmanV5Frame.encode_read_registers(
+                logger_serial=self.logger_serial, slave_id=self.unit_id,
+                start_register=register_address, quantity=count, function_code=function_code,
             )
-        except Exception as exc:
-            logger.warning("SolarmanV5 frame build error @ %04x: %s", register_address, exc)
+        except VendorError:
             return None
+        data = await read_tcp_frame(self.address, self.port, frame, self.timeout, 3,
+                                    lambda header: int.from_bytes(header[1:3], "little") + 10, 512)
+        return self._parse_v5_response(data, count, function_code) if data else None
 
+    def _parse_v5_response(self, data, expected_count, function_code):
         try:
-            with socket.create_connection((self.address, self.port), timeout=self.timeout) as sock:
-                sock.sendall(frame)
-                data = b""
-                deadline = time.monotonic() + self.timeout
-                while time.monotonic() < deadline:
-                    try:
-                        chunk = sock.recv(512)
-                        if not chunk:
-                            break
-                        data += chunk
-                        # V5 response ends with 0x15
-                        if data and data[-1] == 0x15:
-                            break
-                    except socket.timeout:
-                        break
-                return self._parse_v5_response(data, count)
-        except (OSError, ConnectionRefusedError) as exc:
-            logger.warning(
-                "SolarmanV5 %s:%d @ %04x: %s", self.address, self.port, register_address, exc
+            result = SolarmanV5Frame.decode_response(
+                data, expected_logger_serial=self.logger_serial, expected_slave_id=self.unit_id,
+                expected_sequence=1, expected_quantity=expected_count, expected_function_code=function_code,
             )
+        except VendorError:
             return None
-
-    def _parse_v5_response(self, data: bytes, expected_count: int) -> list[int] | None:
-        """Parse a V5 response frame, extract Modbus RTU payload, return register values."""
-        if len(data) < 29:  # V5 minimum response length
-            return None
-        if data[0] != 0xA5 or data[-1] != 0x15:
-            return None
-
-        # V5 frame: START(1) + len(2) + ctrl(2) + seq(2) + serial(4) + ...inner... + checksum(1) + END(1)
-        # Inner Modbus RTU response starts after the V5 header (offset 11 typically)
-        # Find Modbus RTU header: unit_id + func_code + byte_count + data + CRC
-        # V5 inner payload starts at byte 11
-        inner = data[11:-2]  # strip V5 checksum + END
-        if len(inner) < 5:
-            return None
-
-        # Modbus RTU response: [unit_id, func_code, byte_count, data..., CRC_lo, CRC_hi]
-        func_code = inner[1] if len(inner) > 1 else 0
-        if func_code & 0x80:
-            logger.warning("Modbus exception in V5 response: fc=%02x", inner[2] if len(inner) > 2 else 0)
-            return None
-        if func_code != 0x03:
-            return None
-        byte_count = inner[2]
-        if len(inner) < 3 + byte_count + 2:
-            return None
-        values = []
-        for i in range(0, byte_count, 2):
-            values.append(struct.unpack(">H", inner[3 + i: 5 + i])[0])
-        return values if len(values) >= expected_count else None
+        return result["registers"]
 
     async def read_telemetry(self) -> TelemetrySnapshot:
         """Read all configured register blocks and return normalised snapshot."""
@@ -148,13 +103,11 @@ class SolarmanV5Poller:
             register_map = get_register_map(self.vendor, self.model_series, exact=False)
             decoder = None
         raw: dict[str, int] = {}
-        loop = asyncio.get_event_loop()
 
-        for block_start, block_count in _plan_read_blocks(register_map):
+        default_code = get_function_code(self.vendor, self.model_series)
+        for function_code, block_start, block_count in _plan_read_blocks(register_map, default_code):
             await asyncio.sleep(self.request_delay)
-            values = await loop.run_in_executor(
-                None, self._blocking_request, block_start, block_count
-            )
+            values = await self._read_register_block(block_start, block_count, function_code)
             if values:
                 for i, val in enumerate(values):
                     raw[str(block_start + i)] = val

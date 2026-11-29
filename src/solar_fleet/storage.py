@@ -8,11 +8,19 @@ import threading
 import uuid
 from collections.abc import Iterable
 from contextlib import contextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from .data_policy import VOLATILE_KINDS, DisplayCache, history_enabled
 from .domain import CommandPlan, CommandStatus, Sample, utcnow
+from .observation_history import (
+    ArchiveBackpressure,
+    ArchiveLimits,
+    append_receipt,
+    digest,
+    initialize_archive,
+)
 from .streams import initialize_events, invalidation
 
 DEFAULT_RETENTION_DAYS = int(os.environ.get("TELEMETRY_RETENTION_DAYS", "30"))
@@ -26,13 +34,19 @@ def encoded(value: Any) -> str:
 class Store:
     """Single-controller pilot store; explicit schema and bounded telemetry retention."""
 
-    def __init__(self, path: Path | str):
+    def __init__(self, path: Path | str, *, archive_limits: ArchiveLimits | None = None):
+        self.display_cache = DisplayCache()
+        self.archive_limits = archive_limits or ArchiveLimits()
+        memory = str(path) == ":memory:"
+        connection_path = f"file:solar-{uuid.uuid4().hex}?mode=memory&cache=shared" if memory else str(path)
+        self.analytics_uri = connection_path if memory else Path(path).resolve().as_uri() + "?mode=ro"
         if str(path) != ":memory:":
             Path(path).parent.mkdir(parents=True, exist_ok=True)
         # CPython 3.12/3.13 statement-cache reuse can corrupt concurrent read results
         # on a shared connection (python/cpython#118172). This pilot has one controller.
         self.db = sqlite3.connect(
-            str(path), check_same_thread=False, isolation_level=None, timeout=10, cached_statements=0
+            connection_path, uri=memory, check_same_thread=False, isolation_level=None, timeout=10,
+            cached_statements=0
         )
         self.db.row_factory = sqlite3.Row
         self.lock = threading.RLock()
@@ -57,6 +71,27 @@ class Store:
                 ON CONFLICT(kind,id) DO UPDATE SET revision=revision+1; END;
             CREATE TRIGGER IF NOT EXISTS entity_revision_delete AFTER DELETE ON entities
                 BEGIN INSERT INTO entity_revisions VALUES(OLD.kind,OLD.id,1)
+                ON CONFLICT(kind,id) DO UPDATE SET revision=revision+1; END;
+            CREATE TRIGGER IF NOT EXISTS device_read_revision_insert AFTER INSERT ON entities
+                WHEN NEW.kind='device'
+                BEGIN INSERT INTO entity_revisions VALUES('device_read_identity',NEW.id,1)
+                ON CONFLICT(kind,id) DO UPDATE SET revision=revision+1; END;
+            CREATE TRIGGER IF NOT EXISTS device_read_revision_update AFTER UPDATE ON entities
+                WHEN (OLD.kind='device' OR NEW.kind='device') AND (
+                    OLD.kind IS NOT NEW.kind OR OLD.id IS NOT NEW.id OR
+                    CASE WHEN json_valid(OLD.body) AND json_valid(NEW.body) THEN
+                        json_remove(OLD.body,'$.last_seen','$.online') IS NOT
+                        json_remove(NEW.body,'$.last_seen','$.online')
+                    ELSE OLD.body IS NOT NEW.body END)
+                BEGIN
+                INSERT INTO entity_revisions SELECT 'device_read_identity',OLD.id,1 WHERE OLD.kind='device'
+                ON CONFLICT(kind,id) DO UPDATE SET revision=revision+1;
+                INSERT INTO entity_revisions SELECT 'device_read_identity',NEW.id,1 WHERE NEW.kind='device'
+                    AND (OLD.kind IS NOT NEW.kind OR OLD.id IS NOT NEW.id)
+                ON CONFLICT(kind,id) DO UPDATE SET revision=revision+1; END;
+            CREATE TRIGGER IF NOT EXISTS device_read_revision_delete AFTER DELETE ON entities
+                WHEN OLD.kind='device'
+                BEGIN INSERT INTO entity_revisions VALUES('device_read_identity',OLD.id,1)
                 ON CONFLICT(kind,id) DO UPDATE SET revision=revision+1; END;
             CREATE TABLE IF NOT EXISTS secrets(id TEXT PRIMARY KEY,ciphertext BLOB NOT NULL);
             CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,password_hash TEXT NOT NULL,
@@ -102,6 +137,7 @@ class Store:
                 readback TEXT, FOREIGN KEY(plan_id) REFERENCES plans(id));
             CREATE TABLE IF NOT EXISTS audit(seq INTEGER PRIMARY KEY AUTOINCREMENT,category TEXT NOT NULL,
                 site_id TEXT,body TEXT NOT NULL,previous_hash TEXT NOT NULL,hash TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS audit_category_seq ON audit(category,seq DESC);
             CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit
                 BEGIN SELECT RAISE(ABORT,'audit is append only'); END;
             CREATE TRIGGER IF NOT EXISTS audit_no_delete BEFORE DELETE ON audit
@@ -111,15 +147,26 @@ class Store:
                 PRIMARY KEY(device_id,metric,binding_id,source_ts));
             CREATE INDEX IF NOT EXISTS samples_time ON samples(received_at);
             CREATE INDEX IF NOT EXISTS samples_lookup ON samples(device_id,metric,received_at DESC);
-            PRAGMA user_version=1;
         """)
 
         initialize_events(self.db)
+        initialize_archive(self.db)
+        if archive_limits is None:
+            from .archive_capacity import load_capacity
+            load_capacity(self)
+        if self.db.execute("PRAGMA user_version").fetchone()[0] < 1:
+            self.db.execute("PRAGMA user_version=1")
+        history_enabled(self)  # Reject corrupt/unknown policies, never silently record.
+
+    @property
+    def history_enabled(self):
+        return history_enabled(self)
 
     @contextmanager
     def transaction(self):
         """Atomic synchronous work, including audit writes. Never await inside this scope."""
         with self.lock:
+            cache_snapshot = self.display_cache.snapshot()
             if self.db.in_transaction:
                 savepoint = "sf_" + uuid.uuid4().hex
                 self.db.execute(f"SAVEPOINT {savepoint}")
@@ -129,6 +176,7 @@ class Store:
                 except BaseException:
                     self.db.execute(f"ROLLBACK TO SAVEPOINT {savepoint}")
                     self.db.execute(f"RELEASE SAVEPOINT {savepoint}")
+                    self.display_cache.restore(cache_snapshot)
                     raise
                 return
             self.db.execute("BEGIN IMMEDIATE")
@@ -137,6 +185,7 @@ class Store:
                 self.db.commit()
             except BaseException:
                 self.db.rollback()
+                self.display_cache.restore(cache_snapshot)
                 raise
 
     def close(self):
@@ -144,6 +193,14 @@ class Store:
 
     def put(self, kind: str, id: str, body: dict):
         with self.transaction():
+            if kind == 'data_policy' and (id != 'global' or body.get('mode') not in (
+                    'VENDOR_ON_DEMAND', 'LOCAL_ARCHIVE')):
+                from .domain import SafetyError
+                raise SafetyError('data_policy_invalid')
+            if kind in VOLATILE_KINDS and not self.history_enabled:
+                self.display_cache.put((kind, id), encoded(body))
+                invalidation(self, kind, id, body)
+                return
             self.db.execute(
                 "INSERT INTO entities VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET body=excluded.body",
                 (kind, id, encoded(body)),
@@ -151,6 +208,11 @@ class Store:
             invalidation(self, kind, id, body)
 
     def get(self, kind: str, id: str) -> dict | None:
+        if kind in VOLATILE_KINDS:
+            with self.lock:
+                if not self.history_enabled:
+                    body = self.display_cache.get((kind, id))
+                    return json.loads(body) if body else None
         row = self.db.execute("SELECT body FROM entities WHERE kind=? AND id=?", (kind, id)).fetchone()
         return json.loads(row[0]) if row else None
 
@@ -161,26 +223,37 @@ class Store:
         This is a safety fence, not a multiprocess command serialization mechanism.
         """
         with self.lock:
-            return {kind: dict(self.db.execute(
+            self.display_cache.expire()
+            return {kind: ({id: self.display_cache.epoch for k, id in self.display_cache.rows if k == kind}
+                          if kind in VOLATILE_KINDS and not self.history_enabled else dict(self.db.execute(
                 "SELECT id,revision FROM entity_revisions WHERE kind=? ORDER BY id", (kind,)
-            ).fetchall()) for kind in kinds}
+            ).fetchall())) for kind in kinds}
 
     def object_revisions(self, selection: dict[str, Iterable[str]]) -> dict[str, dict[str, int]]:
         """Capture only selected identities, including absent rows and tombstones.
 
         Mapping values are iterables of IDs (snapshot dictionaries work too).
         A returned snapshot can itself be passed here to revalidate the same set.
-        Full-body revisions intentionally retain heartbeat/write-conflict fencing.
+        Full-body revisions retain heartbeat/write-conflict fencing. The
+        device_read_identity projection excludes telemetry-only pulse updates.
         """
         with self.transaction():
-            return {kind: {id: self._entity_revision(kind, id) for id in ids}
-                    for kind, ids in selection.items()}
-
-    def _entity_revision(self, kind: str, id: str) -> int:
-        row = self.db.execute(
-            "SELECT revision FROM entity_revisions WHERE kind=? AND id=?", (kind, id)
-        ).fetchone()
-        return row[0] if row else 0
+            result = {}
+            for kind, ids in selection.items():
+                keys = tuple(dict.fromkeys(ids))
+                if kind in VOLATILE_KINDS and not self.history_enabled:
+                    self.display_cache.expire()
+                    result[kind] = dict.fromkeys(keys, self.display_cache.epoch)
+                    continue
+                revisions = result[kind] = dict.fromkeys(keys, 0)
+                for offset in range(0, len(keys), 500):
+                    chunk = keys[offset:offset + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    revisions.update(self.db.execute(
+                        f"SELECT id,revision FROM entity_revisions WHERE kind=? AND id IN ({marks})",
+                        (kind, *chunk),
+                    ))
+            return result
 
     def security_revision(self, kind: str, id: str) -> int:
         row = self.db.execute(
@@ -189,6 +262,11 @@ class Store:
         return row[0] if row else 0
 
     def list(self, kind: str) -> list[dict]:
+        if kind in VOLATILE_KINDS:
+            with self.lock:
+                if not self.history_enabled:
+                    self.display_cache.expire()
+                    return [json.loads(row[1]) for (k, _), row in sorted(self.display_cache.rows.items()) if k == kind]
         return [
             json.loads(r[0])
             for r in self.db.execute("SELECT body FROM entities WHERE kind=? ORDER BY id", (kind,))
@@ -284,8 +362,12 @@ class Store:
             )
 
     def audit_rows(self, category: str) -> list[dict]:
+        from .security import redact
+
         return [
-            dict(r) | {"body": json.loads(r["body"])}
+            # Reapply the current display policy to older records; never rewrite
+            # the signed payload used by verify_audit().
+            dict(r) | {"body": redact(json.loads(r["body"]))}
             for r in self.db.execute(
                 "SELECT * FROM audit WHERE category=? ORDER BY seq DESC LIMIT 500", (category,)
             )
@@ -307,12 +389,35 @@ class Store:
         samples: list[Sample],
         retention_days: int | None = None,
         max_points: int | None = None,
+        *,
+        archive: bool = True,
     ):
+        if not self.history_enabled:
+            from .observation_history import check_disk_headroom
+            check_disk_headroom(self, 0)
+            return  # Current values live in the bounded latest snapshot, not a second time series.
         r_days = retention_days if retention_days is not None else DEFAULT_RETENTION_DAYS
         m_points = max_points if max_points is not None else DEFAULT_MAX_POINTS
         with self.transaction() as db:
+            if archive:
+                groups = {}
+                for s in samples:
+                    groups.setdefault((s.device_id, s.binding_id, s.source), {})[s.model_dump_json()] = s
+                for (device_id, binding_id, source), unique in groups.items():
+                    batch = list(unique.values())
+                    device = self.get("device", device_id) or self.get("local_device", device_id) or {}
+                    # Historical imports may contain more than one collection batch.
+                    # Split bounded receipts inside this same atomic transaction;
+                    # capacity failure still rolls back the entire import.
+                    for offset in range(0, len(batch), self.archive_limits.batch_points):
+                        chunk = batch[offset:offset + self.archive_limits.batch_points]
+                        self.archive_receipt(
+                            site_id=device.get("site_id", "__unscoped__"), device_id=device_id,
+                            integration_id=device.get("integration_id", ""), binding_id=binding_id,
+                            source=source, received_at=max(s.received_at for s in chunk), samples=chunk,
+                        )
             for s in samples:
-                # Without a source timestamp retain only latest unknown measurement per binding/metric.
+                # Current projection only. Durable receipt history above preserves UNKNOWN revisions.
                 timestamp = s.source_timestamp.isoformat() if s.source_timestamp else "UNKNOWN"
                 db.execute(
                     "INSERT INTO samples VALUES(?,?,?,?,?,?) ON CONFLICT(device_id,metric,binding_id,source_ts) "
@@ -327,12 +432,25 @@ class Store:
                     ),
                 )
             cutoff = (utcnow() - timedelta(days=r_days)).isoformat()
-            db.execute("DELETE FROM samples WHERE received_at < ?", (cutoff,))
-            db.execute(
-                "DELETE FROM samples WHERE rowid IN (SELECT rowid FROM samples ORDER BY received_at DESC "
-                "LIMIT -1 OFFSET ?)",
-                (m_points,),
-            )
+            candidates = db.execute(
+                "SELECT rowid,body FROM samples WHERE received_at < ? OR rowid IN "
+                "(SELECT rowid FROM samples ORDER BY received_at DESC LIMIT -1 OFFSET ?) LIMIT 2000",
+                (cutoff, m_points),
+            ).fetchall()
+            for row in candidates:
+                # Never purge legacy history which has not been durably archived.
+                if db.execute("SELECT 1 FROM observation_rows WHERE projection_hash=? LIMIT 1",
+                              (digest(row["body"]),)).fetchone():
+                    db.execute("DELETE FROM samples WHERE rowid=?", (row["rowid"],))
+            if db.execute("SELECT COUNT(*) FROM samples").fetchone()[0] > m_points:
+                raise ArchiveBackpressure("sample_projection_capacity_unarchived_history")
+
+    def archive_receipt(self, **envelope):
+        if not self.history_enabled:
+            from .observation_history import check_disk_headroom
+            check_disk_headroom(self, 0)
+            return None
+        return append_receipt(self, **envelope)
 
     def history(self, device_id: str, limit: int = 1000) -> list[dict]:
         return [
@@ -342,6 +460,64 @@ class Store:
                 (device_id, min(limit, 5000)),
             )
         ]
+
+    def dispatch_observations(self, site_id, device_id, binding_id, source, metrics, start, end):
+        """Select the most recent receipt per event, including quality corrections."""
+        placeholders = ",".join("?" for _ in metrics)
+        bounds = (start.isoformat(), end.isoformat())
+        latest = {}
+
+        def consider(row, excluded_events=()):
+            try:
+                measured_at = datetime.fromisoformat(row["source_timestamp"])
+                received_at = datetime.fromisoformat(row["received_at"])
+                if not start <= measured_at <= end or received_at > end:
+                    return
+                key = (row["metric"], measured_at)
+                if key in excluded_events:
+                    return
+                previous = latest.get(key)
+                if previous is None or datetime.fromisoformat(previous["received_at"]) <= received_at:
+                    latest[key] = row
+            except (KeyError, TypeError, ValueError):
+                return
+
+        with self.transaction() as db:
+            if not self.history_enabled:
+                return []
+            # Projection rows omit site identity. Exclude known observations
+            # from a prior site assignment before considering legacy rows.
+            foreign_events = {
+                (metric, datetime.fromisoformat(stamp)) for metric, stamp in db.execute(
+                    "SELECT metric,source_timestamp FROM observation_rows "
+                    "WHERE site_id<>? AND device_id=? AND binding_id=? AND source=? "
+                    f"AND metric IN ({placeholders}) "
+                    "AND julianday(source_timestamp) BETWEEN julianday(?) AND julianday(?)",
+                    (site_id, device_id, binding_id, source, *metrics, *bounds),
+                )
+            }
+            # Legacy and backpressure rows may exist only in the projection.
+            for (body,) in db.execute(
+                "SELECT body FROM samples WHERE device_id=? AND binding_id=? "
+                f"AND metric IN ({placeholders}) "
+                "AND julianday(source_ts) BETWEEN julianday(?) AND julianday(?) "
+                "AND json_extract(body,'$.source')=? ORDER BY rowid",
+                (device_id, binding_id, *metrics, *bounds, source),
+            ):
+                consider(json.loads(body), foreign_events)
+            # Durable rows survive projection pruning and win an equal receipt time.
+            for row in db.execute(
+                "SELECT device_id,binding_id,source,metric,value,unit,source_timestamp,received_at,quality,"
+                "evidence AS evidence_ids FROM observation_rows "
+                "WHERE site_id=? AND device_id=? AND binding_id=? AND source=? "
+                f"AND metric IN ({placeholders}) "
+                "AND julianday(source_timestamp) BETWEEN julianday(?) AND julianday(?) ORDER BY rowid",
+                (site_id, device_id, binding_id, source, *metrics, *bounds),
+            ):
+                point = dict(row)
+                point["evidence_ids"] = json.loads(point["evidence_ids"])
+                consider(point)
+        return [row for row in latest.values() if row.get("quality") == "GOOD"]
 
     def report_samples(self, device_id, start=None, end=None, metric=None, limit=10001):
         # Filter before limiting; julianday handles timezone offsets rather than lexicographic ISO ordering.

@@ -16,7 +16,7 @@ Kiểm tra ngày 04/10/2026. [Hướng dẫn chung và mẫu thư](vendor-api-ac
 1. Liên hệ Solis sales, xin biểu mẫu `SolisCloud API Activation Application.xlsx`.
 2. Nộp hồ sơ; sau duyệt nhận `client_id`/`client_secret`.
 3. Tích hợp OAuth: chủ nhà máy đăng nhập tại hãng và đồng ý cấp quyền.
-4. Giai đoạn chỉ đọc yêu cầu `access_data`; không bỏ trống scope vì mặc định có thể gồm quyền khác.
+4. Xin quyền `access_data control_device` cho trạm và thiết bị thử đã được chủ trạm ủy quyền. Đăng ký đúng callback và dùng scope tường minh khi gửi chủ trạm phê duyệt. Khi chỉ kiểm dữ liệu, yêu cầu riêng `access_data`.
 
 Nguồn: [Solis Authorization](https://developer.soliscloud.com/guide/authorization.html). Hai cơ chế dùng giao diện API riêng.
 

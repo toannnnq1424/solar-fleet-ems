@@ -1,19 +1,10 @@
-"""Multi-vendor device command translator and telemetry decoder.
+"""Legacy vendor packet references, not an accepted control implementation.
 
-Independently implemented for Solar Fleet EMS.
-Synthesizes verified protocol register mappings and command encodings from:
-- Sungrow-SHx-Inverter-Modbus (MIT)
-- deye-inverter-mqtt (Apache-2.0)
-- goodwe-master (MIT)
-- huawei-solar-lib (MIT)
-- solis-modbus-ha (MIT)
-- growatt_modbus (MIT)
-No proprietary code copied.
-
-Provides:
-- Translation of vendor-neutral EMS dispatch commands to exact Modbus FC06/FC16 write packets
-- Telemetry decoding from raw register arrays to normalized Fleet EMS telemetry
-- Pre-dispatch safety boundaries validation
+A vendor label does not establish model/firmware applicability, units or safe
+limits. These helpers are not wired to device execution. GoodWe's incorrect
+brand-wide map is withdrawn; real control must use the shared command engine
+and an evidence-backed adapter contract. Other helpers are not certified by
+this GoodWe-specific review; see the source audit for actual provenance.
 """
 
 from __future__ import annotations
@@ -47,7 +38,7 @@ class ModbusFunctionCode(int, Enum):
 
 @dataclass
 class ModbusWriteRequest:
-    """Actionable Modbus write request to be sent to device or gateway."""
+    """Reference frame fields; not an authorization or validated device plan."""
 
     slave_id: int
     function_code: ModbusFunctionCode
@@ -72,7 +63,7 @@ class ModbusWriteRequest:
 # ---------------------------------------------------------------------------
 
 class VendorDeviceTranslator:
-    """Translates generic EMS control commands to exact vendor Modbus registers."""
+    """Legacy reference packet helpers, not commissioned device commands."""
 
     # -----------------------------------------------------------------------
     # 1. GoodWe (ET / EH / ES Series)
@@ -85,47 +76,13 @@ class VendorDeviceTranslator:
         max_discharge_w: Optional[int] = None,
         export_limit_w: Optional[int] = None,
     ) -> List[ModbusWriteRequest]:
-        """GoodWe work mode register 45352:
+        """Withdraw the incorrect brand-only map; never emit candidate writes.
 
-        1 = General/Self-use, 2 = Off-grid, 4 = Backup, 8 = Peak-shaving
-        Power limit register 45354
+        In the inspected ET driver 45352/45354 are battery voltages, not
+        operation mode/export limit. Mode changes also need family-specific
+        multi-step handling. A brand string cannot select that contract.
         """
-        requests = []
-        if work_mode is not None:
-            gw_mode_map = {
-                StandardWorkMode.SELF_CONSUMPTION: 1,
-                StandardWorkMode.OFF_GRID: 2,
-                StandardWorkMode.BACKUP_UPS: 4,
-                StandardWorkMode.PEAK_SHAVING: 8,
-                StandardWorkMode.FORCE_CHARGE_GRID: 1,  # GoodWe achieves via charge time slot
-            }
-            code = gw_mode_map.get(work_mode, 1)
-            requests.append(
-                ModbusWriteRequest(
-                    slave_id=slave_id,
-                    function_code=ModbusFunctionCode.WRITE_SINGLE,
-                    register_address=45352,
-                    values=[code],
-                    description=f"GoodWe set work mode {work_mode.value} (code={code})",
-                    vendor="GoodWe",
-                )
-            )
-
-        if export_limit_w is not None:
-            # GoodWe export limit in Watts (16-bit)
-            val = max(0, min(65535, export_limit_w))
-            requests.append(
-                ModbusWriteRequest(
-                    slave_id=slave_id,
-                    function_code=ModbusFunctionCode.WRITE_SINGLE,
-                    register_address=45354,
-                    values=[val],
-                    description=f"GoodWe set export limit {val}W",
-                    vendor="GoodWe",
-                )
-            )
-
-        return requests
+        raise ValueError("GOODWE_LOCAL_CONTROL_CONTRACT_UNAVAILABLE")
 
     # -----------------------------------------------------------------------
     # 2. Sungrow (SH3K / SH5K / SH10RT Series)

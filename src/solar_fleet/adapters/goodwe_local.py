@@ -1,33 +1,18 @@
-"""GoodWe local UDP adapter.
+"""Read-only local telemetry using the optional MIT-licensed ``goodwe`` library.
 
-GoodWe ES/ET/EH/DT inverters expose a local UDP service on port 8899.
-This adapter wraps the goodwe-master library protocol to provide realtime
-telemetry without any cloud dependency.
-
-Source: goodwe-master (acquired, full rights confirmed 2026-10-01)
-  License: MIT
-  Key files: goodwe/__init__.py, goodwe/inverter.py, goodwe/protocol.py
-  goodwe.connect() auto-discovers inverter family via UDP discovery probe
-
-Protocol:
-- Port: 8899 UDP (constant GOODWE_UDP_PORT)
-- Discovery: AA55 "010200" → "0182" response identifies the inverter type
-- Family detection: reads 3-char model tag from device info response
-  ET/EH/BT/BH family → ET class (hybrid inverters)
-  ES/EM/BP family → ES class (AC-coupled / storage)
-  DT/MS/NS/XS family → DT class (string inverters)
-
-This adapter does NOT import goodwe directly to keep the EMS core dependency-
-light. Instead it reimplements the minimum UDP exchange needed for realtime
-telemetry (read_runtime_data). For full feature parity use the
-goodwe.connect() flow externally and pass the resulting dict here.
+The library owns discovery and family-specific decoding; bound reviewed
+transport overrides enforce exchange framing and cancellation. Without it,
+the adapter reports unavailable telemetry and performs no network operations.
+Library contracts: goodwe/__init__.py, goodwe/inverter.py, goodwe/protocol.py.
 """
 
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
-import socket
+import math
+from types import FunctionType
 from typing import Any
 
 from .interfaces import TelemetrySnapshot
@@ -39,32 +24,6 @@ GOODWE_TIMEOUT = 2.0
 GOODWE_RETRIES = 3
 
 # ---------------------------------------------------------------------------
-# GoodWe AA55 protocol helpers (from goodwe/protocol.py)
-# ---------------------------------------------------------------------------
-def _aa55_checksum(data: bytes) -> int:
-    """AA55 protocol checksum: sum of all bytes, low byte only."""
-    return sum(data) & 0xFF
-
-
-def _build_aa55_command(payload_hex: str) -> bytes:
-    """Build an AA55 protocol command frame."""
-    payload = bytes.fromhex(payload_hex)
-    # Frame: AA 55 <payload> <checksum>
-    frame = bytes([0xAA, 0x55]) + payload
-    checksum = _aa55_checksum(frame[2:])  # checksum of payload only
-    return frame + bytes([checksum])
-
-
-def _build_query_realtime() -> bytes:
-    """Build the ET/ES inverter realtime data query.
-    From goodwe/__init__.py: the actual query command varies by family.
-    This is the standard ET realtime query (function 0x0102 style).
-    """
-    # Standard GoodWe realtime query: AA 55 C0 07 01 02 00 D0
-    return bytes([0xAA, 0x55, 0xC0, 0x07, 0x01, 0x02, 0x00, 0xD0])
-
-
-# ---------------------------------------------------------------------------
 # Sensor field mapping (from goodwe/sensor.py SensorKind)
 # These are the canonical fields we extract from the runtime data dict
 # ---------------------------------------------------------------------------
@@ -74,9 +33,11 @@ GOODWE_SENSOR_TO_METRIC: dict[str, tuple[str, str]] = {
     "vpv1":             ("pv1_voltage",       "V"),
     "vpv2":             ("pv2_voltage",       "V"),
     "vpv3":             ("pv3_voltage",       "V"),
+    "vpv4":             ("pv4_voltage",       "V"),
     "ipv1":             ("pv1_current",       "A"),
     "ipv2":             ("pv2_current",       "A"),
     "ipv3":             ("pv3_current",       "A"),
+    "ipv4":             ("pv4_current",       "A"),
     "active_power":     ("active_power",      "W"),
     "load_power":       ("load_power",        "W"),
     "grid_power":       ("grid_power",        "W"),
@@ -88,6 +49,9 @@ GOODWE_SENSOR_TO_METRIC: dict[str, tuple[str, str]] = {
     "battery_temperature": ("battery_temp",   "°C"),
     "eday":             ("energy_today",      "kWh"),
     "etotal":           ("energy_total",      "kWh"),
+    # Actual library sensor IDs shared by ET/ES/DT (v0.4.10).
+    "e_day":            ("energy_today",      "kWh"),
+    "e_total":          ("energy_total",      "kWh"),
     "export_energy_today": ("export_energy_today", "kWh"),
     "import_energy_today": ("import_energy_today", "kWh"),
     "total_export_energy": ("total_export_energy", "kWh"),
@@ -96,7 +60,13 @@ GOODWE_SENSOR_TO_METRIC: dict[str, tuple[str, str]] = {
     "vac_r":            ("grid_voltage_r",    "V"),
     "vac_s":            ("grid_voltage_s",    "V"),
     "vac_t":            ("grid_voltage_t",    "V"),
+    "vgrid":            ("grid_voltage_r",    "V"),
+    "vgrid1":           ("grid_voltage_r",    "V"),
+    "vgrid2":           ("grid_voltage_s",    "V"),
+    "vgrid3":           ("grid_voltage_t",    "V"),
     "grid_frequency":   ("grid_frequency",    "Hz"),
+    "fgrid":            ("grid_frequency",    "Hz"),
+    "fgrid1":           ("grid_frequency",    "Hz"),
     "temperature":      ("inverter_temp",     "°C"),
     "power_factor":     ("power_factor",      ""),
     "work_mode":        ("work_mode",         ""),
@@ -105,24 +75,11 @@ GOODWE_SENSOR_TO_METRIC: dict[str, tuple[str, str]] = {
 
 
 class GoodWeLocalAdapter:
-    """GoodWe local UDP adapter for ES/ET/EH/DT inverter families.
+    """LocalReadAdapterProtocol implementation for GoodWe library drivers.
 
-    Obtains realtime telemetry from the inverter's local UDP port 8899
-    without any cloud dependency. The goodwe-master library is used as
-    the reference implementation; this adapter mirrors its protocol.
-
-    Usage (with goodwe library installed):
-        adapter = GoodWeLocalAdapter("192.168.1.100")
-        snapshot = await adapter.read_telemetry()
-
-    Usage (pure, without goodwe library):
-        adapter = GoodWeLocalAdapter("192.168.1.100")
-        # Falls back to UDP discovery + minimal protocol
-        snapshot = await adapter.read_telemetry()
-
-    The adapter tries to import goodwe and use its connect() + read_runtime_data()
-    for the most complete dataset. On ImportError it falls back to the minimal
-    built-in UDP implementation.
+    One cached driver and lock serialize all operations on this adapter.
+    ``device_sn`` is the caller's binding identifier, not an expected hardware
+    serial. Hardware identity is exposed separately by ``discover()``.
     """
 
     transport = "goodwe_udp"
@@ -144,132 +101,133 @@ class GoodWeLocalAdapter:
         self.family = family
         self.comm_addr = comm_addr
         self.device_sn = device_sn or address
-        self._inverter: Any = None   # goodwe.Inverter instance (if library available)
+        self._inverter: Any = None
+        self._lock = asyncio.Lock()
 
     async def _get_inverter(self) -> Any:
-        """Return (and cache) a connected goodwe.Inverter instance."""
+        """Return a cached library driver; caller holds the adapter lock."""
         if self._inverter is not None:
             return self._inverter
         try:
             import goodwe  # type: ignore[import]
-            self._inverter = await goodwe.connect(
+
+            connect = goodwe.connect
+            if isinstance(connect, FunctionType):
+                from ..goodwe_transport import bind_connect
+
+                connect = bind_connect(goodwe)
+            self._inverter = await connect(
                 host=self.address,
                 port=self.port,
                 family=self.family,
                 comm_addr=self.comm_addr,
-                timeout=int(self.timeout),
+                timeout=self.timeout,
                 retries=self.retries,
-            )
-            logger.info(
-                "GoodWe connected %s → family=%s model=%s",
-                self.address,
-                self._inverter.__class__.__name__,
-                getattr(self._inverter, "model_name", "?"),
             )
             return self._inverter
         except ImportError:
-            logger.debug("goodwe library not installed; using minimal UDP fallback")
+            logger.warning("GoodWe local telemetry unavailable: optional goodwe dependency missing")
+            return None
+        except Exception as exc:
+            logger.warning("GoodWe connection failed (%s)", type(exc).__name__)
             return None
 
     async def _read_via_library(self) -> dict[str, Any] | None:
-        """Read runtime data via goodwe library (preferred path)."""
+        """Read through the library only; caller holds the adapter lock."""
         inverter = await self._get_inverter()
         if inverter is None:
             return None
         try:
-            return await inverter.read_runtime_data()
+            data = await inverter.read_runtime_data()
+            if not isinstance(data, dict):
+                raise ValueError("Invalid GoodWe runtime response")
+            return dict(data)
+        except asyncio.CancelledError:
+            await self._close_inverter()
+            raise
         except Exception as exc:
-            logger.warning("GoodWe %s read_runtime_data failed: %s", self.address, exc)
-            self._inverter = None  # Force reconnect next call
+            logger.warning("GoodWe runtime read failed (%s)", type(exc).__name__)
+            await self._close_inverter()
             return None
-
-    async def _read_via_udp(self) -> dict[str, Any] | None:
-        """Minimal UDP fallback: send discovery probe, parse basic response.
-
-        This is a simplified version of goodwe.Aa55ProtocolCommand.execute().
-        Returns only the fields decodeable from the AA55 response header.
-        """
-        query = _build_aa55_command("010200")
-        loop = asyncio.get_event_loop()
-        try:
-            sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.settimeout(self.timeout)
-            await loop.run_in_executor(None, lambda: sock.sendto(query, (self.address, self.port)))
-            data = await asyncio.wait_for(
-                loop.run_in_executor(None, lambda: sock.recv(1024)),
-                timeout=self.timeout,
-            )
-            sock.close()
-            if data and len(data) > 10:
-                # Basic response parsing — model_name is ASCII in bytes 7+
-                return {"raw_udp": data.hex(), "online": True}
-        except (OSError, asyncio.TimeoutError) as exc:
-            logger.warning("GoodWe %s UDP probe failed: %s", self.address, exc)
-        return None
 
     async def read_telemetry(self) -> TelemetrySnapshot:
         """Read a normalised telemetry snapshot from the GoodWe inverter."""
-        raw_data = await self._read_via_library()
-        online = False
+        async with self._lock:
+            raw_data = await self._read_via_library()
         points: dict[str, tuple[float | str | None, str | None]] = {}
+        has_measurement = False
 
         if raw_data is not None:
-            online = True
             for goodwe_key, (metric, unit) in GOODWE_SENSOR_TO_METRIC.items():
-                if goodwe_key not in raw_data:
+                val = raw_data.get(goodwe_key)
+                if goodwe_key in {"work_mode", "work_mode_label"}:
+                    # Numeric status codes are metadata, not measurements. Keep
+                    # them in raw only: to_samples() would coerce "1" to a sample.
+                    if isinstance(val, str) and val.strip():
+                        try:
+                            float(val)
+                        except ValueError:
+                            points[metric] = (val, unit)
                     continue
-                val = raw_data[goodwe_key]
-                if isinstance(val, (int, float)) and not isinstance(val, bool):
-                    points[metric] = (float(val), unit)
-                elif isinstance(val, str):
-                    try:
-                        points[metric] = (float(val), unit)
-                    except (ValueError, TypeError):
-                        points[metric] = (val, unit)
-        else:
-            # Try UDP fallback for connectivity test
-            fallback = await self._read_via_udp()
-            if fallback and fallback.get("online"):
-                online = True
+                if isinstance(val, bool) or not isinstance(val, (int, float, str)):
+                    continue
+                try:
+                    value = float(val)
+                except (ValueError, OverflowError):
+                    continue
+                if math.isfinite(value):
+                    points[metric] = (value, unit)
+                    has_measurement = True
 
         return TelemetrySnapshot(
             device_sn=self.device_sn,
             points=points,
-            freshness_state="LOCAL_REALTIME",
+            freshness_state="LOCAL_REALTIME" if has_measurement else "UNKNOWN",
             raw=raw_data or {},
-            online=online,
+            online=has_measurement,
         )
 
     async def discover(self) -> list[dict]:
         """Probe the GoodWe inverter and return discovery info."""
-        inverter = await self._get_inverter()
-        if inverter is None:
-            fallback = await self._read_via_udp()
-            if not fallback:
+        async with self._lock:
+            inverter = await self._get_inverter()
+            if inverter is None:
                 return []
-            return [{"address": self.address, "port": self.port, "family": "unknown"}]
-        try:
-            info = await inverter.read_device_info()
-        except Exception:
-            info = {}
-        return [
-            {
-                "address": self.address,
-                "port": self.port,
-                "family": inverter.__class__.__name__,
-                "model_name": getattr(inverter, "model_name", ""),
-                "serial_number": getattr(inverter, "serial_number", ""),
-                **info,
-            }
-        ]
+            try:
+                # The library returns None and populates driver attributes.
+                await inverter.read_device_info()
+                return [{
+                    "address": self.address,
+                    "port": self.port,
+                    "family": inverter.__class__.__name__,
+                    "model_name": getattr(inverter, "model_name", "") or "",
+                    "serial_number": getattr(inverter, "serial_number", "") or "",
+                }]
+            except asyncio.CancelledError:
+                await self._close_inverter()
+                raise
+            except Exception as exc:
+                logger.warning("GoodWe discovery failed (%s)", type(exc).__name__)
+                await self._close_inverter()
+                return []
+
+    async def _close_inverter(self) -> None:
+        """Release the cached driver's protocol; caller holds the adapter lock."""
+        inverter, self._inverter = self._inverter, None
+        if inverter is None:
+            return
+        # Inverter has no close()/socket API in goodwe; its protocol owns the
+        # transport and exposes async close() for both UDP and TCP.
+        close = getattr(getattr(inverter, "_protocol", None), "close", None)
+        if callable(close):
+            try:
+                result = close()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception as exc:
+                logger.warning("GoodWe protocol close failed (%s)", type(exc).__name__)
 
     async def close(self) -> None:
-        """Release the UDP socket / inverter connection."""
-        if self._inverter is not None:
-            try:
-                sock = getattr(self._inverter, "_socket", None)
-                if sock:
-                    sock.close()
-            except Exception:
-                pass
-            self._inverter = None
+        """Wait for any active operation, then release the library connection."""
+        async with self._lock:
+            await self._close_inverter()

@@ -10,14 +10,17 @@ import asyncio
 import time
 import uuid
 from collections import deque
+from contextlib import nullcontext
 from typing import Literal
 
 from fastapi import Depends, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import Field, SecretStr, field_validator
 
 from .domain import Model, SafetyError, utcnow
 from .security import require_session_principal
 from .transport_guard import guarded_read
+from .vendor_errors import VendorRequestError
 
 Region = Literal["eu", "am", "india"]
 MANAGED = "MANAGED_DEYE_APPLICATION"
@@ -50,7 +53,7 @@ class ConnectionForm(Model):
 
 
 def require_managed_application(store, config):
-    if config.get("credential_source") != MANAGED:
+    if config.get("vendor") != "Deye" or config.get("credential_source") != MANAGED:
         return
     app = store.get("deye_application", config.get("region"))
     if not app or not app.get("enabled") or app["revision"] != config.get("application_revision"):
@@ -77,8 +80,15 @@ def install_deye_connection(app, controller, user, admin):
         return [
             r
             for r in store.list("integration")
-            if r.get("credential_source") == MANAGED and r.get("region") == region
+            if r.get("vendor") == "Deye" and r.get("credential_source") == MANAGED and r.get("region") == region
         ]
+
+    def require_unique_account(region, email, integration_id):
+        if any(
+            row["id"] != integration_id and vault.get(row["id"]).get("identity_value") == email
+            for row in matching(region)
+        ):
+            raise HTTPException(409, "deye_account_already_linked")
 
     async def evict(ids):
         for id in ids:
@@ -173,9 +183,12 @@ def install_deye_connection(app, controller, user, admin):
 
     @app.post("/api/connections/deye", status_code=201)
     async def connect(body: ConnectionForm, request: Request, who=Depends(admin)):
-        if controller.poll_lock.locked():
+        reconnecting = body.integration_id is not None
+        if reconnecting and controller.poll_lock.locked():
             raise HTTPException(409, "poll_already_running")
-        async with controller.poll_lock:
+        # A first link authenticates with a temporary adapter and a fresh ID.
+        # Only reconnecting can replace a transport the collector is using.
+        async with controller.poll_lock if reconnecting else nullcontext():
             with store.transaction():
                 require_session_principal(store, request.cookies.get("solar_session"), who)
                 application = store.get("deye_application", body.region)
@@ -184,20 +197,16 @@ def install_deye_connection(app, controller, user, admin):
                 if application["revision"] != body.application_revision:
                     raise HTTPException(409, "deye_application_revision_conflict")
                 previous = store.get("integration", body.integration_id) if body.integration_id else None
-                if body.integration_id and (
+                if reconnecting and (
                     not previous
+                    or previous.get("vendor") != "Deye"
                     or previous.get("credential_source") != MANAGED
                     or previous.get("region") != body.region
                 ):
                     raise HTTPException(409, "deye_connection_not_managed")
                 if previous and vault.get(previous["id"]).get("identity_value") != body.email:
                     raise HTTPException(409, "deye_reconnect_identity_mismatch")
-                for row in matching(body.region):
-                    if (
-                        row["id"] != body.integration_id
-                        and vault.get(row["id"]).get("identity_value") == body.email
-                    ):
-                        raise HTTPException(409, "deye_account_already_linked")
+                require_unique_account(body.region, body.email, body.integration_id)
                 now = time.monotonic()
                 while attempts and attempts[0] <= now - 60:
                     attempts.popleft()
@@ -230,21 +239,37 @@ def install_deye_connection(app, controller, user, admin):
                 if store.object_revisions(revisions) != revisions:
                     raise HTTPException(409, "deye_connection_context_changed")
 
-            adapter = controller.registry.create(config, credentials, controller.budgets)
+            adapter = controller.create_integration_adapter(config, credentials)
             try:
                 try:
                     async with asyncio.timeout(30):
                         await guarded_read(revalidate, adapter.authenticate)
                 except HTTPException:
                     raise
-                except SafetyError:
+                except SafetyError as exc:
                     revalidate()
+                    if isinstance(exc, VendorRequestError):
+                        diagnostic = exc.diagnostic.model_dump()
+                        status = diagnostic["http_status"]
+                        error = {
+                            "vendor_invalid_token_response": "deye_token_response_invalid",
+                            "vendor_rate_limited": "deye_vendor_rate_limited",
+                            "vendor_network_outcome_unknown": "deye_authentication_unavailable",
+                        }.get(str(exc), "deye_authentication_failed" if not status or status < 500
+                              else "deye_authentication_unavailable")
+                        store.audit("security", {"event": "deye_account_authentication_failed",
+                                                "region": body.region, "diagnostic": diagnostic})
+                        return JSONResponse(
+                            {"detail": "deye_authentication_failed", "error": error, "diagnostic": diagnostic},
+                            status_code=503 if error == "deye_authentication_unavailable" else 400,
+                        )
                     raise HTTPException(400, "deye_authentication_failed") from None
                 except (TimeoutError, OSError):
                     revalidate()
                     raise HTTPException(503, "deye_authentication_unavailable") from None
                 with store.transaction():
                     revalidate()
+                    require_unique_account(body.region, body.email, id)
                     store.put(
                         "integration",
                         id,
@@ -268,5 +293,6 @@ def install_deye_connection(app, controller, user, admin):
                     )
             finally:
                 await adapter.close()
-            await evict([id])
+            if reconnecting:
+                await evict([id])
             return {"id": id, "state": "AUTHENTICATED", "inventory_synced": False, "write_enabled": False}

@@ -1,5 +1,6 @@
 """Local-only account guidance, rule drafts and accessible schedule interactions."""
 
+import pytest
 from conftest import login
 from playwright.sync_api import expect
 
@@ -12,6 +13,8 @@ def test_account_preflight_does_not_collect_password_or_claim_live_readiness(bro
     dialog = page.get_by_role('dialog')
     expect(dialog).to_contain_text('Application setup missing')
     expect(dialog).to_contain_text('SEMS+ · read-only trial')
+    expect(dialog).to_contain_text('control commissioning is not required to view received monitoring data')
+    expect(dialog).not_to_contain_text('Live-account acceptance is pending')
     expect(dialog.locator('input[type="password"]')).to_have_count(0)
     dialog.get_by_role('button', name='View GoodWe requirements', exact=True).click()
     expect(dialog).to_contain_text('SEMS Portal and SEMS+ use different connections')
@@ -22,6 +25,8 @@ def test_account_preflight_does_not_collect_password_or_claim_live_readiness(bro
     expect(dialog.locator('input[type="password"]')).to_have_count(0)
     expect(dialog).to_contain_text('portal sign-in and SolarOne connection are separate')
     expect(dialog).to_contain_text('does not require your own App ID/App Secret')
+    expect(dialog).to_contain_text('monitoring data and control capabilities are verified separately')
+    expect(dialog).not_to_contain_text('Live-account data acceptance is still pending')
     expect(dialog).to_contain_text('does not verify the SolarOne connection or unlock controls')
     for width in (1600, 1024, 430):
         page.set_viewport_size({'width': width, 'height': 932})
@@ -36,16 +41,38 @@ def test_account_preflight_does_not_collect_password_or_claim_live_readiness(bro
     assert page.request.get(origin + '/api/commands').json() == []
 
 
-def test_diagnostic_locks_selection_and_global_sync_requires_scope_confirmation(browser_page):
+def test_device_acceptance_kpi_is_explicitly_control_only(browser_page):
     page, origin = browser_page
     login(page, origin, 'ui-admin')
+    page.goto(origin + '/#devices/main')
+    fact = page.locator('.overview-kpis .fact').filter(has_text='Control verified')
+    expect(fact).to_have_count(1)
+    expect(fact).to_have_attribute('title', 'Equipment with at least one verified control capability. Not its monitoring status or whole-device acceptance.')
+    expect(page.locator('.overview-kpis').get_by_text('Commissioned', exact=True)).to_have_count(0)
+    assert page.request.get(origin + '/api/commands').json() == []
+
+
+@pytest.mark.parametrize("language,width", [("en", 1440), ("vi", 430)])
+def test_diagnostic_locks_selection_and_sync_checks_only_selected_account(browser_page, language, width):
+    page, origin = browser_page
+    page.set_viewport_size({"width": width, "height": 932})
+    login(page, origin, 'ui-admin')
+    page.get_by_label("Language / Ngôn ngữ").select_option(language)
     page.goto(origin + '/#settings/main/connections')
+    en = language == "en"
+    vendor = page.get_by_label('Vendor' if en else 'Chọn hãng', exact=True)
+    account = page.get_by_label('Account' if en else 'Chọn tài khoản', exact=True)
+    check = page.get_by_role('button', name='Check connection' if en else 'Kiểm tra kết nối', exact=True)
+    next_sync = page.get_by_role('button', name='Next: review synchronization scope' if en
+                                 else 'Tiếp tục: xem phạm vi đồng bộ', exact=True)
+    selected_id = account.input_value()
+    assert selected_id
     captured = []
     page.route('**/api/integrations/*/check', lambda route: captured.append(route))
-    page.get_by_role('button', name='Check connection', exact=True).click()
-    expect(page.get_by_label('Vendor', exact=True)).to_be_disabled()
-    expect(page.get_by_label('Account', exact=True)).to_be_disabled()
-    expect(page.get_by_role('button', name='Check connection', exact=True)).to_be_disabled()
+    check.click()
+    expect(vendor).to_be_disabled()
+    expect(account).to_be_disabled()
+    expect(check).to_be_disabled()
     page.wait_for_timeout(100)
     assert len(captured) == 1
     captured[0].fulfill(json={'state': 'PASS', 'checks': [
@@ -53,20 +80,29 @@ def test_diagnostic_locks_selection_and_global_sync_requires_scope_confirmation(
         {'key': 'devices', 'state': 'NO_DATA'}, {'key': 'sample', 'state': 'NO_DATA'},
         {'key': 'control', 'state': 'NOT_COMMISSIONED'},
     ]})
-    expect(page.locator('.detail-panel')).to_contain_text('0 items received')
-    expect(page.get_by_label('Vendor', exact=True)).to_be_enabled()
+    expect(page.locator('.detail-panel')).to_contain_text('0 items received' if en else '0 mục nhận được')
+    expect(vendor).to_be_enabled()
     synced = []
-    page.route('**/api/sync', lambda route: (synced.append(1), route.fulfill(json={'ok': True})))
-    page.get_by_role('button', name='Next: review synchronization scope', exact=True).click()
+    def sync_account(route):
+        synced.append(route.request.post_data_json)
+        route.fulfill(json={'state': 'WAITING', 'updated': 0, 'retry_after_seconds': 55}
+                      if len(synced) == 1 else {'state': 'UPDATED', 'updated': 1})
+    page.route('**/api/readings/refresh', sync_account)
+    next_sync.click()
     dialog = page.get_by_role('dialog')
-    expect(dialog).to_contain_text('all enabled accounts, not only the selected account')
+    expect(dialog).to_contain_text('selected account within its collection cadence' if en
+                                   else 'tài khoản đã chọn theo chu kỳ thu thập')
+    assert dialog.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
     assert not synced
     page.keyboard.press('Escape')
     assert not synced
-    page.get_by_role('button', name='Next: review synchronization scope', exact=True).click()
-    dialog.get_by_role('button', name='Synchronize enabled accounts', exact=True).click()
+    next_sync.click()
+    sync = dialog.get_by_role('button', name='Synchronize this account' if en else 'Đồng bộ tài khoản này', exact=True)
+    sync.click()
+    expect(dialog.get_by_role('status')).to_contain_text('Retry in about 55 seconds' if en else 'Thử lại sau khoảng 55 giây')
+    sync.click()
     expect(dialog).not_to_be_visible()
-    assert synced == [1]
+    assert synced == [{'integration_id': selected_id}] * 2
     assert page.request.get(origin + '/api/commands').json() == []
 
 

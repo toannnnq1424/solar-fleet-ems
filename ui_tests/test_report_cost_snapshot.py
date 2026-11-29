@@ -6,10 +6,10 @@ def test_import_snapshot_export_and_missing_meter_feedback(browser_page):
     page, origin = browser_page
     login(page, origin, "ui-admin")
     page.goto(origin + "/#reports/analytics")
-    choice = page.get_by_label("Include import estimate snapshot", exact=True)
+    choice = page.get_by_label("Include estimated import cost", exact=True)
     expect(choice).to_have_value("no")
     page.get_by_label("Period", exact=True).select_option("day")
-    choice = page.get_by_label("Include import estimate snapshot", exact=True)
+    choice = page.get_by_label("Include estimated import cost", exact=True)
     choice.select_option("yes")
     with page.expect_response("**/api/reports/generate") as response:
         page.get_by_role("button", name="Generate report", exact=True).click()

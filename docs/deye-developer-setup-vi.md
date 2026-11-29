@@ -1,6 +1,6 @@
 # Đăng ký ứng dụng Deye cho SolarOne
 
-Kiểm tra trực tiếp cổng Deye ngày **04/10/2026**. Đây là hướng dẫn chuẩn bị và hỏi xác nhận quyền, **không phải xác nhận Deye đã duyệt mô hình nhiều khách hàng**. Không gửi mật khẩu, App Secret hoặc token qua chat, email hỗ trợ hay GitHub.
+Kiểm tra trực tiếp cổng Deye lần gần nhất ngày **28/11/2026**. Cổng EMEA/APAC đã tạo ứng dụng và hiển thị khóa cho tài khoản đã đăng nhập. Phạm vi đa khách hàng và quyền ghi theo thiết bị vẫn chờ Deye xác nhận. Giữ mật khẩu, App Secret và token trong kho bí mật của quản trị viên.
 
 ## 1. Hiểu đúng tài khoản và khóa
 
@@ -24,13 +24,9 @@ Quick Start chính thức mô tả App ID/App Secret và email/password là các
 1. Mở [Application](https://developer.deyecloud.com/app), bấm **Sign In**.
 2. Chọn đúng data center; với tài khoản vừa tạo ở Europe, chọn **EMEA, APAC → Confirm**.
 3. Hệ thống chuyển sang đăng nhập DeyeCloud. Tự đăng nhập bằng tài khoản A và xử lý điều khoản nếu được hỏi.
-4. Vào mục **Application**, mở biểu mẫu tạo ứng dụng theo hướng dẫn của Quick Start. Mình chưa đăng nhập tài khoản thật nên **chưa xác minh tên nút và toàn bộ trường trong biểu mẫu sau đăng nhập**; không có căn cứ để bịa chuỗi nút “xin quyền” hoặc thời gian duyệt.
-5. Nội dung đề nghị nếu biểu mẫu có các trường tương ứng:
-   - Tên ứng dụng: `SolarOne`.
-   - Mô tả: `A multi-vendor solar monitoring application in development. Customers connect their own authorized DeyeCloud accounts. Initial use is read-only station/device discovery, current measurements and historical data. No ownership transfer or equipment control is requested for the initial pilot.`
-   - Người liên hệ: tên/email thật của bạn; công ty chỉ điền nếu thực sự có.
-   - Website/callback/IP: chỉ điền giá trị thật mà bạn kiểm soát nếu được yêu cầu. Chưa có môi trường công khai thì xin hướng dẫn sandbox/development; không lấy GitHub làm callback và không dựng domain giả.
-6. Theo Quick Start, khi tạo ứng dụng, App ID/App Secret được cấp; README chính thức chỉ chỗ lấy tại Application. Nếu tài khoản hiện tại bị yêu cầu duyệt hoặc không tạo được, dùng kênh hỗ trợ bước 4. **Có khóa không đồng nghĩa đã được quyền thương mại, truy cập mọi khách hàng hoặc điều khiển thiết bị.**
+4. Trong **Application**, mở **New Application**. Biểu mẫu EMEA/APAC điền sẵn tài khoản và vùng. Tên công ty là tùy chọn. Chọn **Station Monitoring**, **Device Monitoring** và **Comission Control** theo đúng tên hiển thị trên cổng.
+5. Chọn email liên hệ, yêu cầu mã và nhập mã vào biểu mẫu. Đọc thỏa thuận nhà phát triển và các xác nhận đi kèm trước khi chọn **Create Application**.
+6. Sau khi tạo, **Application Credentials** hiển thị App ID, App Secret và ba phạm vi. Kiểm tra quyền cho từng lệnh, thiết bị và tài khoản chủ trạm trước khi thử điều khiển. [Thỏa thuận DeyeCloud](https://eu1.deyecloud.com/EU-DeyeCloudDeveloperAgreement-en.html).
 
 ## 4. Xác nhận quyền nhiều khách hàng
 
@@ -50,7 +46,10 @@ With each customer's explicit consent, SolarOne would use its application
 credentials together with that customer's supported authentication flow to
 obtain a separate token and read only the stations accessible to that customer.
 We do not intend to transfer customer stations to the developer account.
-The initial pilot is read-only; we are not requesting equipment control.
+For an owner-authorized pilot, we request monitoring and device-control access.
+Please identify an approved reversible TOU or battery setting, eligible device
+models and firmware, and the contracts for terminal result by orderId, fresh
+device settings acquisition and verification after restoration.
 
 Please confirm:
 1. Can an account with no stations create and own this application? Which
@@ -82,6 +81,7 @@ Thứ tự đề nghị: **xác nhận loại tài khoản nếu chưa rõ → t
 
 - Nhập App ID/App Secret một lần trong phần cấu hình ứng dụng Deye dành cho quản trị viên SolarOne; không đưa xuống mã frontend/Git.
 - Bạn tự nhập tài khoản B vào màn kết nối. Lượt đầu chỉ xác thực, khám phá nhà máy/thiết bị và đối chiếu số đo/thời điểm với app Deye. Không đổi TOU, sạc/xả, firmware hoặc thông số lưới.
+- Trước thử điều khiển, xác nhận Deye trả những trường nào từ thiết bị cho từng mã yêu cầu đọc, giờ thiết bị đọc từng trường và bằng chứng phản hồi đúng tài khoản/thiết bị. Cấu hình Deye Cloud hiện dùng được để kiểm tra tham số hãng báo cáo. SolarOne chỉ chấp nhận làm bằng chứng cho điều khiển khi lần đọc mới được xác minh. [Hợp đồng đọc cấu hình](vendor-source-audit.md#deye_api_001).
 - Cần kiểm tra phân tách quyền bằng các tài khoản được bạn cho phép; không thăm dò nhà máy ngoài phạm vi. Đọc đúng dữ liệu của một tài khoản chưa chứng minh SaaS đa tenant an toàn.
 - Hiện code SolarOne đã tách form email/password khỏi khóa ứng dụng nhưng thao tác liên kết vẫn dành cho quản trị viên toàn tổ chức. **Khách hàng tự đăng ký/tự liên kết và cách ly đa tenant chưa hoàn thiện.** Việc Deye cho phép cross-account không tự hoàn thành phần này.
 - Nếu tài khoản sử dụng Deye qua nền tảng khác, không mặc định email/password đó là tài khoản DeyeCloud OpenAPI tương thích.
@@ -89,7 +89,8 @@ Thứ tự đề nghị: **xác nhận loại tài khoản nếu chưa rõ → t
 ## Nguồn và giới hạn
 
 - [Quick Start](https://developer.deyecloud.com/start): đọc bản render ngày 04/10/2026, trang ghi cập nhật 31/03/2025. Có personal/business token flow và Company ID.
-- [Application](https://developer.deyecloud.com/app): trang công khai yêu cầu đăng nhập; đã xác minh bộ chọn data center và bước chuyển đăng nhập, chưa đọc form tạo app sau đăng nhập.
+- [Application](https://developer.deyecloud.com/app): đã xác minh bộ chọn data center, biểu mẫu EMEA/APAC sau đăng nhập và màn thông tin ứng dụng sau khi chủ tài khoản tạo.
 - [Đăng ký DeyeCloud](https://eu1.deyecloud.com/reg/0?language=en): kiểm tra luồng Registered owner, chọn data center và các trường email/mã xác minh/mật khẩu; không nộp form.
 - [Mã mẫu chính thức](https://github.com/DeyeCloudDevelopers/deye-openapi-client-sample-code): prerequisites, vị trí khóa, email hỗ trợ.
+- [Khuyến nghị sử dụng API của Deye](https://developer.deyecloud.com/best-practices): mỗi thiết bị xử lý một lệnh tại một thời điểm. Theo dõi kết quả cuối trước lệnh kế tiếp. Chờ hãng xác nhận quyền của tài khoản, lệnh và model cụ thể.
 - Portal đang thông báo kế hoạch metering/quota/rate limit và sẽ công bố chi tiết sau; cần hỏi giới hạn đang áp dụng thay vì mặc định API miễn phí/không giới hạn.

@@ -17,6 +17,8 @@ Kiểm tra ngày 04/10/2026. [Checklist và mẫu thư](vendor-api-access-guide-
 
 Nhờ đơn vị lắp đặt hoặc hỗ trợ Growatt xin quyền đọc cho đúng tài khoản/nhà máy. Không lập công ty giả để vượt màn đăng ký. Hỏi rõ hiệu lực token, danh sách tài khoản được gán, dữ liệu cho phép, giới hạn và cách thu hồi. Không đổi quyền sở hữu nhà máy để lấy token.
 
+Để điều khiển, hỏi thêm Growatt quy trình duyệt và loại tài khoản/token cho model đang dùng. Xin hợp đồng gửi lệnh, tra trạng thái và đọc lại. Hướng dẫn **Add API Request (API-token)** xác nhận đường xin dữ liệu thiết bị, vì vậy cần bằng chứng riêng về quyền ghi.
+
 IP whitelist phải là IP ra ngoài của máy chạy SolarOne; chỉ điền sau khi kỹ thuật xác nhận, không lấy IP LAN của điện thoại. Đây là khuyến nghị triển khai của dự án.
 
 ## Dùng với SolarOne

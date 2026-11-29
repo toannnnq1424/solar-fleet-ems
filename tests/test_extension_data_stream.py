@@ -303,6 +303,32 @@ def test_collection_interval_revision_and_scope(local):
     assert c.post("/api/collection/LAB", json=policy | {"interval_seconds": 1}, headers=h).status_code == 422
 
 
+@pytest.mark.parametrize('vendor,platform,minimum', [
+    ('GoodWe', 'sems_plus', 60), ('GoodWe', 'sems', 300), ('SIMULATOR', None, 120),
+])
+def test_collection_default_and_save_follow_selected_platform_floor(local, vendor, platform, minimum):
+    c, ctl = local
+    headers = login(local)
+    integration = {'id': 'TEST-CADENCE', 'name': 'Synthetic cadence', 'vendor': vendor,
+                   'platform': platform, 'enabled': False}
+    ctl.store.put('integration', integration['id'], integration)
+    response = c.get('/api/collection')
+    assert response.status_code == 200  # A60s default must not crash DTO validation.
+    row = next(r for r in response.json()['connections'] if r['integration_id'] == integration['id'])
+    assert row['minimum_interval_seconds'] == row['policy']['interval_seconds'] == minimum
+    assert ctl.store.get('collection_policy', integration['id']) is None  # GET does not save a default.
+    url = '/api/collection/' + integration['id']
+    assert c.post(url, headers=headers, json={'interval_seconds': minimum - 1}).status_code == 422
+    saved = c.post(url, headers=headers, json={'interval_seconds': minimum})
+    assert saved.status_code == 200 and saved.json()['revision'] == 1
+    assert c.post(url, headers=headers, json={'interval_seconds': minimum}).status_code == 409
+    config = ctl.store.get('integration', integration['id'])
+    at = utcnow()
+    ctl.store.put('integration_state', integration['id'], {'last_attempt': at.isoformat()})
+    assert not collection_due(ctl.store, config, at + timedelta(seconds=minimum - 1), minimum_interval=minimum)
+    assert collection_due(ctl.store, config, at + timedelta(seconds=minimum), minimum_interval=minimum)
+
+
 def test_events_scope_cursor_reset_and_transaction_rollback(local):
     c, ctl = local
     who = Principal(id="viewer", role=Role.VIEWER, site_ids=["sim-site"])
@@ -317,6 +343,32 @@ def test_events_scope_cursor_reset_and_transaction_rollback(local):
             raise ValueError()
     assert ctl.store.db.execute("SELECT COUNT(*) FROM ui_events").fetchone()[0] == count
     assert events_since(ctl.store, who, packet["cursor"] + 100)["type"] == "reset"
+
+
+def test_collection_invalidations_are_scoped_for_sve_and_goodwe(local):
+    _, ctl = local
+    store = ctl.store
+    accounts = {"sve": "SVE", "goodwe": "GoodWe"}
+    for account, vendor in accounts.items():
+        store.put("integration", account, {"id": account, "vendor": vendor, "enabled": True})
+        store.put("site", account, {"id": account, "vendor": vendor, "source": "VENDOR_CLOUD",
+                                    "integration_id": account})
+    store.put("site", "other-source", {"id": "other-source", "vendor": "SVE", "source": "MANUAL",
+                                      "integration_id": "sve"})
+    readers = {site: Principal(id=site, role=Role.VIEWER, site_ids=[site]) for site in
+               [*accounts, "other-source"]}
+    cursor = store.db.execute("SELECT MAX(seq) FROM ui_events").fetchone()[0]
+    for state in ("ERROR", "CONNECTED"):
+        for account in accounts:
+            store.put("integration_state", account, {"id": account, "state": state,
+                                                      "error": "private-status-reason" if state == "ERROR" else None})
+        for account in accounts:
+            assert events_since(store, readers[account], cursor)["changes"] == [
+                {"site_id": account, "topic": "collection"}
+            ]
+        packet = events_since(store, readers["other-source"], cursor)
+        assert packet["type"] == "heartbeat"
+        cursor = packet["cursor"]
 
 
 def test_websocket_auth_origin_scope_and_no_command_channel(local):

@@ -1,6 +1,7 @@
 import { l, t } from './i18n.js';
 import { icon } from './icons.js';
 import { ruleActionFields } from './rule-action-fields.js';
+import { equipmentCatalog } from './equipment-labels.js';
 
 // One draft editor for both EMS entry points; this module never activates or dispatches.
 export function openRuleEditor(ui, existing=null) {
@@ -8,7 +9,7 @@ export function openRuleEditor(ui, existing=null) {
   const name=input('text',existing?.name||''),site=siteSelect(existing?.site_id),description=e('textarea');
   name.required=true;name.maxLength=120;site.disabled=!!existing;description.maxLength=2000;description.value=existing?.description||'';
   const conditions=[],actions=[],conditionList=div('stack rule-condition-list'),actionList=div('stack rule-action-list'),review=div('rule-draft-summary');
-  const deviceOptions=()=>[['',l('Chọn thiết bị','Choose equipment')],...state.fleet.devices.filter(d=>d.site_id===site.value).map(d=>[d.id,d.name||d.vendor_id])];
+  const deviceOptions=()=>[['',l('Chọn thiết bị','Choose equipment')],...equipmentCatalog(state.fleet.devices,state.fleet.sites).filter(row=>row.device.site_id===site.value).map(row=>[row.device.id,row.label])];
   let addConditionButton,addActionButton;
   const summary=()=>{
     review.replaceChildren(icon('shield'),e('strong',l('Bản nháp · chưa tự điều khiển','Draft · no automatic control')),

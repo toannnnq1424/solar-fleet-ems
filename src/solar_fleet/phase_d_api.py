@@ -2612,13 +2612,9 @@ def install_phase_d_apis(app, controller, user, admin=None):
         from .deye_mqtt_bridge import DeyeMultiInverterAggregator
 
         aggregator = DeyeMultiInverterAggregator()
-        inverters = req.inverters or [
-            {"logger_id": "inv_master", "ac_power_w": 5200.0, "day_energy_kwh": 26.5, "total_energy_kwh": 8200.0, "battery_power_w": 2000.0},
-            {"logger_id": "inv_slave_1", "ac_power_w": 4800.0, "day_energy_kwh": 24.2, "total_energy_kwh": 7650.0, "battery_power_w": 1800.0},
-            {"logger_id": "inv_slave_2", "ac_power_w": 4950.0, "day_energy_kwh": 25.1, "total_energy_kwh": 7900.0, "battery_power_w": 1900.0},
-        ]
-
-        for inv in inverters:
+        if not req.inverters:
+            raise HTTPException(422, "deye_aggregation_inputs_required")
+        for inv in req.inverters:
             aggregator.record_inverter_metrics(
                 logger_id=str(inv.get("logger_id", "inv")),
                 ac_active_power_w=float(inv.get("ac_power_w", 0.0)),
@@ -2630,5 +2626,6 @@ def install_phase_d_apis(app, controller, user, admin=None):
         cluster_summary = aggregator.get_aggregated_cluster_metrics()
         return {
             "source": "deye-inverter-mqtt (Apache-2.0 clean-room independent)",
+            "provenance": "CALLER_PROVIDED",
             "aggregated": cluster_summary,
         }

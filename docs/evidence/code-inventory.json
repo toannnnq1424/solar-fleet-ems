@@ -1,7 +1,7 @@
 {
-  "measured_at_utc": "2026-10-09T03:10:57.106004+00:00",
+  "measured_at_utc": "2026-11-29T10:01:28.689979+00:00",
   "git": {
-    "commit": "af4f1b8ab70d91e24ca0b44bc8b71d1c9f274be0",
+    "commit": "2e6b893d13aeeb92a7370625546d7e652770c6c1",
     "dirty": true,
     "release_evidence_status": "WORKING_TREE_UNCOMMITTED_EVIDENCE_UNVERIFIED"
   },
@@ -11,9 +11,9 @@
     {
       "key": "backend",
       "label": "Backend Python",
-      "files": 141,
-      "lines": 50202,
-      "nonblank": 43944,
+      "files": 202,
+      "lines": 67977,
+      "nonblank": 59880,
       "entries": [
         {
           "path": "src/solar_fleet/__init__.py",
@@ -22,8 +22,8 @@
         },
         {
           "path": "src/solar_fleet/accounts.py",
-          "lines": 278,
-          "nonblank": 259
+          "lines": 286,
+          "nonblank": 267
         },
         {
           "path": "src/solar_fleet/adapters/__init__.py",
@@ -32,8 +32,8 @@
         },
         {
           "path": "src/solar_fleet/adapters/base.py",
-          "lines": 11,
-          "nonblank": 8
+          "lines": 30,
+          "nonblank": 21
         },
         {
           "path": "src/solar_fleet/adapters/bluesun.py",
@@ -47,8 +47,8 @@
         },
         {
           "path": "src/solar_fleet/adapters/cloud.py",
-          "lines": 109,
-          "nonblank": 89
+          "lines": 123,
+          "nonblank": 103
         },
         {
           "path": "src/solar_fleet/adapters/dessmonitor.py",
@@ -57,13 +57,18 @@
         },
         {
           "path": "src/solar_fleet/adapters/deye.py",
-          "lines": 520,
-          "nonblank": 474
+          "lines": 1265,
+          "nonblank": 1180
         },
         {
           "path": "src/solar_fleet/adapters/deye_control.py",
           "lines": 63,
           "nonblank": 58
+        },
+        {
+          "path": "src/solar_fleet/adapters/deye_device_charts.py",
+          "lines": 361,
+          "nonblank": 322
         },
         {
           "path": "src/solar_fleet/adapters/eybond.py",
@@ -81,19 +86,94 @@
           "nonblank": 191
         },
         {
+          "path": "src/solar_fleet/adapters/goodwe_alarm_history.py",
+          "lines": 286,
+          "nonblank": 245
+        },
+        {
           "path": "src/solar_fleet/adapters/goodwe_control.py",
-          "lines": 9,
-          "nonblank": 5
+          "lines": 319,
+          "nonblank": 274
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_control_history.py",
+          "lines": 335,
+          "nonblank": 292
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_device_charts.py",
+          "lines": 423,
+          "nonblank": 397
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_distribution.py",
+          "lines": 40,
+          "nonblank": 31
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_downlinks.py",
+          "lines": 61,
+          "nonblank": 51
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_equipment_detail.py",
+          "lines": 102,
+          "nonblank": 90
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_information.py",
+          "lines": 75,
+          "nonblank": 65
         },
         {
           "path": "src/solar_fleet/adapters/goodwe_local.py",
-          "lines": 275,
-          "nonblank": 242
+          "lines": 233,
+          "nonblank": 211
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_mode_settings.py",
+          "lines": 273,
+          "nonblank": 244
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_operating_mode.py",
+          "lines": 88,
+          "nonblank": 77
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_operation_report.py",
+          "lines": 229,
+          "nonblank": 206
         },
         {
           "path": "src/solar_fleet/adapters/goodwe_plus.py",
-          "lines": 429,
-          "nonblank": 401
+          "lines": 1388,
+          "nonblank": 1294
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_settings.py",
+          "lines": 508,
+          "nonblank": 456
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_settings_catalogue.py",
+          "lines": 105,
+          "nonblank": 97
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_station_history.py",
+          "lines": 209,
+          "nonblank": 186
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_tariffs.py",
+          "lines": 72,
+          "nonblank": 66
+        },
+        {
+          "path": "src/solar_fleet/adapters/goodwe_warranty.py",
+          "lines": 120,
+          "nonblank": 105
         },
         {
           "path": "src/solar_fleet/adapters/growatt.py",
@@ -122,13 +202,13 @@
         },
         {
           "path": "src/solar_fleet/adapters/local_daemon.py",
-          "lines": 503,
-          "nonblank": 457
+          "lines": 537,
+          "nonblank": 487
         },
         {
           "path": "src/solar_fleet/adapters/modbus_local.py",
-          "lines": 184,
-          "nonblank": 158
+          "lines": 171,
+          "nonblank": 147
         },
         {
           "path": "src/solar_fleet/adapters/modbus_profiles/__init__.py",
@@ -177,8 +257,8 @@
         },
         {
           "path": "src/solar_fleet/adapters/plugins.py",
-          "lines": 242,
-          "nonblank": 221
+          "lines": 351,
+          "nonblank": 327
         },
         {
           "path": "src/solar_fleet/adapters/solarman.py",
@@ -192,13 +272,13 @@
         },
         {
           "path": "src/solar_fleet/adapters/solarman_local.py",
-          "lines": 177,
-          "nonblank": 154
+          "lines": 130,
+          "nonblank": 110
         },
         {
           "path": "src/solar_fleet/adapters/solarman_v5.py",
-          "lines": 153,
-          "nonblank": 132
+          "lines": 159,
+          "nonblank": 137
         },
         {
           "path": "src/solar_fleet/adapters/solis.py",
@@ -226,24 +306,44 @@
           "nonblank": 280
         },
         {
+          "path": "src/solar_fleet/adapters/sve.py",
+          "lines": 579,
+          "nonblank": 523
+        },
+        {
+          "path": "src/solar_fleet/adapters/sve_alarms.py",
+          "lines": 85,
+          "nonblank": 77
+        },
+        {
+          "path": "src/solar_fleet/adapters/sve_charts.py",
+          "lines": 534,
+          "nonblank": 483
+        },
+        {
+          "path": "src/solar_fleet/adapters/sve_normalize.py",
+          "lines": 490,
+          "nonblank": 434
+        },
+        {
           "path": "src/solar_fleet/adapters/tou_builder.py",
           "lines": 276,
           "nonblank": 234
         },
         {
           "path": "src/solar_fleet/admin_api.py",
-          "lines": 660,
-          "nonblank": 595
+          "lines": 664,
+          "nonblank": 599
         },
         {
           "path": "src/solar_fleet/administration.py",
-          "lines": 177,
-          "nonblank": 161
+          "lines": 200,
+          "nonblank": 184
         },
         {
           "path": "src/solar_fleet/agent.py",
-          "lines": 580,
-          "nonblank": 532
+          "lines": 565,
+          "nonblank": 517
         },
         {
           "path": "src/solar_fleet/alarm_decoder.py",
@@ -256,14 +356,29 @@
           "nonblank": 189
         },
         {
+          "path": "src/solar_fleet/analytics_api.py",
+          "lines": 113,
+          "nonblank": 97
+        },
+        {
+          "path": "src/solar_fleet/analytics_assistant.py",
+          "lines": 57,
+          "nonblank": 44
+        },
+        {
           "path": "src/solar_fleet/anomaly_detection.py",
           "lines": 631,
           "nonblank": 519
         },
         {
           "path": "src/solar_fleet/app.py",
-          "lines": 487,
-          "nonblank": 430
+          "lines": 1072,
+          "nonblank": 975
+        },
+        {
+          "path": "src/solar_fleet/archive_capacity.py",
+          "lines": 72,
+          "nonblank": 61
         },
         {
           "path": "src/solar_fleet/battery_health.py",
@@ -277,8 +392,8 @@
         },
         {
           "path": "src/solar_fleet/budgets.py",
-          "lines": 32,
-          "nonblank": 26
+          "lines": 49,
+          "nonblank": 40
         },
         {
           "path": "src/solar_fleet/calculation_inputs.py",
@@ -287,8 +402,8 @@
         },
         {
           "path": "src/solar_fleet/capability_profiles.py",
-          "lines": 232,
-          "nonblank": 206
+          "lines": 335,
+          "nonblank": 295
         },
         {
           "path": "src/solar_fleet/catalog.py",
@@ -297,8 +412,13 @@
         },
         {
           "path": "src/solar_fleet/cli.py",
-          "lines": 197,
-          "nonblank": 179
+          "lines": 269,
+          "nonblank": 251
+        },
+        {
+          "path": "src/solar_fleet/commissioning_evidence.py",
+          "lines": 362,
+          "nonblank": 322
         },
         {
           "path": "src/solar_fleet/community_registers_engine.py",
@@ -306,24 +426,69 @@
           "nonblank": 392
         },
         {
+          "path": "src/solar_fleet/comparison_api.py",
+          "lines": 564,
+          "nonblank": 529
+        },
+        {
           "path": "src/solar_fleet/component_scheduler.py",
           "lines": 452,
           "nonblank": 371
         },
         {
+          "path": "src/solar_fleet/configuration_acquisition.py",
+          "lines": 257,
+          "nonblank": 216
+        },
+        {
+          "path": "src/solar_fleet/configuration_inspection.py",
+          "lines": 171,
+          "nonblank": 138
+        },
+        {
+          "path": "src/solar_fleet/configuration_read.py",
+          "lines": 46,
+          "nonblank": 41
+        },
+        {
           "path": "src/solar_fleet/control.py",
-          "lines": 588,
-          "nonblank": 539
+          "lines": 980,
+          "nonblank": 901
+        },
+        {
+          "path": "src/solar_fleet/control_ownership.py",
+          "lines": 91,
+          "nonblank": 76
+        },
+        {
+          "path": "src/solar_fleet/control_receipts.py",
+          "lines": 250,
+          "nonblank": 210
+        },
+        {
+          "path": "src/solar_fleet/control_trials.py",
+          "lines": 693,
+          "nonblank": 622
         },
         {
           "path": "src/solar_fleet/controller.py",
-          "lines": 610,
-          "nonblank": 581
+          "lines": 1092,
+          "nonblank": 1045
+        },
+        {
+          "path": "src/solar_fleet/data_maintenance.py",
+          "lines": 176,
+          "nonblank": 149
+        },
+        {
+          "path": "src/solar_fleet/data_policy.py",
+          "lines": 86,
+          "nonblank": 71
         },
         {
           "path": "src/solar_fleet/data_workspace.py",
-          "lines": 700,
-          "nonblank": 642
+          "lines": 708,
+          "nonblank": 650
         },
         {
           "path": "src/solar_fleet/degradation_models.py",
@@ -331,9 +496,24 @@
           "nonblank": 324
         },
         {
+          "path": "src/solar_fleet/device_charts.py",
+          "lines": 225,
+          "nonblank": 190
+        },
+        {
+          "path": "src/solar_fleet/device_information.py",
+          "lines": 97,
+          "nonblank": 79
+        },
+        {
+          "path": "src/solar_fleet/device_warranty.py",
+          "lines": 66,
+          "nonblank": 52
+        },
+        {
           "path": "src/solar_fleet/deye_connection.py",
-          "lines": 272,
-          "nonblank": 244
+          "lines": 298,
+          "nonblank": 269
         },
         {
           "path": "src/solar_fleet/deye_hybrid_modbus.py",
@@ -346,19 +526,44 @@
           "nonblank": 762
         },
         {
+          "path": "src/solar_fleet/dispatch_attempt.py",
+          "lines": 41,
+          "nonblank": 29
+        },
+        {
           "path": "src/solar_fleet/domain.py",
-          "lines": 261,
-          "nonblank": 216
+          "lines": 283,
+          "nonblank": 232
+        },
+        {
+          "path": "src/solar_fleet/ems_inputs.py",
+          "lines": 89,
+          "nonblank": 78
         },
         {
           "path": "src/solar_fleet/ems_optimizer.py",
-          "lines": 665,
-          "nonblank": 583
+          "lines": 633,
+          "nonblank": 577
+        },
+        {
+          "path": "src/solar_fleet/energy_allocation.py",
+          "lines": 36,
+          "nonblank": 29
+        },
+        {
+          "path": "src/solar_fleet/energy_distribution.py",
+          "lines": 41,
+          "nonblank": 33
         },
         {
           "path": "src/solar_fleet/energy_optimizer.py",
           "lines": 502,
           "nonblank": 431
+        },
+        {
+          "path": "src/solar_fleet/equipment_relationships.py",
+          "lines": 311,
+          "nonblank": 288
         },
         {
           "path": "src/solar_fleet/ess_controller.py",
@@ -381,9 +586,19 @@
           "nonblank": 557
         },
         {
+          "path": "src/solar_fleet/fleet_operations.py",
+          "lines": 607,
+          "nonblank": 567
+        },
+        {
           "path": "src/solar_fleet/forecast_baseline.py",
-          "lines": 420,
-          "nonblank": 377
+          "lines": 422,
+          "nonblank": 379
+        },
+        {
+          "path": "src/solar_fleet/forecast_feedback.py",
+          "lines": 45,
+          "nonblank": 41
         },
         {
           "path": "src/solar_fleet/genset_controller.py",
@@ -397,18 +612,28 @@
         },
         {
           "path": "src/solar_fleet/goodwe_connection.py",
-          "lines": 120,
-          "nonblank": 109
+          "lines": 132,
+          "nonblank": 120
+        },
+        {
+          "path": "src/solar_fleet/goodwe_energy_allocation.py",
+          "lines": 101,
+          "nonblank": 88
         },
         {
           "path": "src/solar_fleet/goodwe_local_client.py",
-          "lines": 663,
-          "nonblank": 580
+          "lines": 613,
+          "nonblank": 534
         },
         {
           "path": "src/solar_fleet/goodwe_sems_client.py",
           "lines": 346,
           "nonblank": 296
+        },
+        {
+          "path": "src/solar_fleet/goodwe_transport.py",
+          "lines": 320,
+          "nonblank": 271
         },
         {
           "path": "src/solar_fleet/grid_code_regulator.py",
@@ -447,8 +672,8 @@
         },
         {
           "path": "src/solar_fleet/incident_api.py",
-          "lines": 450,
-          "nonblank": 419
+          "lines": 579,
+          "nonblank": 539
         },
         {
           "path": "src/solar_fleet/incident_models.py",
@@ -457,13 +682,13 @@
         },
         {
           "path": "src/solar_fleet/incidents.py",
-          "lines": 487,
-          "nonblank": 458
+          "lines": 490,
+          "nonblank": 461
         },
         {
           "path": "src/solar_fleet/integration.py",
-          "lines": 215,
-          "nonblank": 170
+          "lines": 523,
+          "nonblank": 416
         },
         {
           "path": "src/solar_fleet/inverter_models.py",
@@ -472,8 +697,8 @@
         },
         {
           "path": "src/solar_fleet/journal_api.py",
-          "lines": 477,
-          "nonblank": 426
+          "lines": 566,
+          "nonblank": 510
         },
         {
           "path": "src/solar_fleet/load_predictor.py",
@@ -482,8 +707,8 @@
         },
         {
           "path": "src/solar_fleet/local_models.py",
-          "lines": 180,
-          "nonblank": 155
+          "lines": 201,
+          "nonblank": 174
         },
         {
           "path": "src/solar_fleet/local_solarman.py",
@@ -492,13 +717,18 @@
         },
         {
           "path": "src/solar_fleet/maintenance.py",
-          "lines": 1000,
-          "nonblank": 932
+          "lines": 1079,
+          "nonblank": 1006
         },
         {
           "path": "src/solar_fleet/management.py",
-          "lines": 653,
-          "nonblank": 584
+          "lines": 658,
+          "nonblank": 589
+        },
+        {
+          "path": "src/solar_fleet/map_settings.py",
+          "lines": 58,
+          "nonblank": 47
         },
         {
           "path": "src/solar_fleet/market_trader.py",
@@ -516,19 +746,29 @@
           "nonblank": 409
         },
         {
+          "path": "src/solar_fleet/mode_settings.py",
+          "lines": 94,
+          "nonblank": 77
+        },
+        {
           "path": "src/solar_fleet/model_api.py",
-          "lines": 101,
-          "nonblank": 87
+          "lines": 97,
+          "nonblank": 83
         },
         {
           "path": "src/solar_fleet/model_library.py",
-          "lines": 280,
-          "nonblank": 247
+          "lines": 354,
+          "nonblank": 309
         },
         {
           "path": "src/solar_fleet/mpc_controller.py",
           "lines": 523,
           "nonblank": 432
+        },
+        {
+          "path": "src/solar_fleet/observation_history.py",
+          "lines": 269,
+          "nonblank": 242
         },
         {
           "path": "src/solar_fleet/observed_energy.py",
@@ -541,9 +781,14 @@
           "nonblank": 146
         },
         {
+          "path": "src/solar_fleet/operating_mode.py",
+          "lines": 53,
+          "nonblank": 43
+        },
+        {
           "path": "src/solar_fleet/operational_views.py",
-          "lines": 463,
-          "nonblank": 430
+          "lines": 827,
+          "nonblank": 779
         },
         {
           "path": "src/solar_fleet/phase_balancer.py",
@@ -552,12 +797,17 @@
         },
         {
           "path": "src/solar_fleet/phase_d_api.py",
-          "lines": 2634,
-          "nonblank": 2168
+          "lines": 2631,
+          "nonblank": 2166
         },
         {
           "path": "src/solar_fleet/planning_configuration.py",
           "lines": 122,
+          "nonblank": 97
+        },
+        {
+          "path": "src/solar_fleet/plant_benchmark.py",
+          "lines": 111,
           "nonblank": 97
         },
         {
@@ -572,8 +822,8 @@
         },
         {
           "path": "src/solar_fleet/providers.py",
-          "lines": 145,
-          "nonblank": 142
+          "lines": 181,
+          "nonblank": 178
         },
         {
           "path": "src/solar_fleet/report_costs.py",
@@ -581,9 +831,14 @@
           "nonblank": 36
         },
         {
+          "path": "src/solar_fleet/reported_tariffs.py",
+          "lines": 63,
+          "nonblank": 52
+        },
+        {
           "path": "src/solar_fleet/reports_api.py",
-          "lines": 359,
-          "nonblank": 341
+          "lines": 379,
+          "nonblank": 361
         },
         {
           "path": "src/solar_fleet/rules.py",
@@ -592,18 +847,28 @@
         },
         {
           "path": "src/solar_fleet/runtime.py",
-          "lines": 601,
-          "nonblank": 559
+          "lines": 625,
+          "nonblank": 581
         },
         {
           "path": "src/solar_fleet/schedule_planning.py",
-          "lines": 342,
-          "nonblank": 306
+          "lines": 345,
+          "nonblank": 309
         },
         {
           "path": "src/solar_fleet/security.py",
-          "lines": 191,
-          "nonblank": 163
+          "lines": 290,
+          "nonblank": 249
+        },
+        {
+          "path": "src/solar_fleet/semantic_analytics.py",
+          "lines": 224,
+          "nonblank": 204
+        },
+        {
+          "path": "src/solar_fleet/site_sharing.py",
+          "lines": 282,
+          "nonblank": 246
         },
         {
           "path": "src/solar_fleet/smart_meter_driver.py",
@@ -641,14 +906,29 @@
           "nonblank": 707
         },
         {
+          "path": "src/solar_fleet/station_history.py",
+          "lines": 126,
+          "nonblank": 118
+        },
+        {
+          "path": "src/solar_fleet/station_history_contract.py",
+          "lines": 129,
+          "nonblank": 101
+        },
+        {
+          "path": "src/solar_fleet/station_history_fetch.py",
+          "lines": 374,
+          "nonblank": 347
+        },
+        {
           "path": "src/solar_fleet/storage.py",
-          "lines": 364,
-          "nonblank": 330
+          "lines": 540,
+          "nonblank": 501
         },
         {
           "path": "src/solar_fleet/streams.py",
-          "lines": 147,
-          "nonblank": 132
+          "lines": 159,
+          "nonblank": 144
         },
         {
           "path": "src/solar_fleet/sungrow_shx_client.py",
@@ -667,8 +947,8 @@
         },
         {
           "path": "src/solar_fleet/telemetry.py",
-          "lines": 154,
-          "nonblank": 141
+          "lines": 156,
+          "nonblank": 143
         },
         {
           "path": "src/solar_fleet/thermal_load_manager.py",
@@ -687,18 +967,43 @@
         },
         {
           "path": "src/solar_fleet/transport_guard.py",
-          "lines": 24,
-          "nonblank": 18
+          "lines": 28,
+          "nonblank": 20
+        },
+        {
+          "path": "src/solar_fleet/vendor_alarm_history.py",
+          "lines": 266,
+          "nonblank": 210
+        },
+        {
+          "path": "src/solar_fleet/vendor_clock.py",
+          "lines": 86,
+          "nonblank": 78
+        },
+        {
+          "path": "src/solar_fleet/vendor_control_history.py",
+          "lines": 147,
+          "nonblank": 116
         },
         {
           "path": "src/solar_fleet/vendor_device_translator.py",
-          "lines": 991,
-          "nonblank": 932
+          "lines": 948,
+          "nonblank": 892
+        },
+        {
+          "path": "src/solar_fleet/vendor_errors.py",
+          "lines": 58,
+          "nonblank": 46
         },
         {
           "path": "src/solar_fleet/vendor_registers.py",
           "lines": 431,
           "nonblank": 387
+        },
+        {
+          "path": "src/solar_fleet/vendor_report_snapshot.py",
+          "lines": 83,
+          "nonblank": 77
         },
         {
           "path": "src/solar_fleet/vpp_aggregator.py",
@@ -717,22 +1022,27 @@
         },
         {
           "path": "src/solar_fleet/workspaces.py",
-          "lines": 1544,
-          "nonblank": 1427
+          "lines": 1853,
+          "nonblank": 1698
         }
       ]
     },
     {
       "key": "frontend_js",
       "label": "Frontend JavaScript",
-      "files": 62,
-      "lines": 15684,
-      "nonblank": 15099,
+      "files": 114,
+      "lines": 31579,
+      "nonblank": 30695,
       "entries": [
         {
+          "path": "src/solar_fleet/static/account-connection-state.js",
+          "lines": 153,
+          "nonblank": 140
+        },
+        {
           "path": "src/solar_fleet/static/accounts.js",
-          "lines": 797,
-          "nonblank": 795
+          "lines": 857,
+          "nonblank": 855
         },
         {
           "path": "src/solar_fleet/static/advisory-calculator.js",
@@ -740,9 +1050,19 @@
           "nonblank": 45
         },
         {
+          "path": "src/solar_fleet/static/analytics-workspace.js",
+          "lines": 128,
+          "nonblank": 127
+        },
+        {
           "path": "src/solar_fleet/static/app.js",
           "lines": 1,
           "nonblank": 1
+        },
+        {
+          "path": "src/solar_fleet/static/archive-capacity.js",
+          "lines": 77,
+          "nonblank": 75
         },
         {
           "path": "src/solar_fleet/static/calculation-fields.js",
@@ -755,14 +1075,34 @@
           "nonblank": 69
         },
         {
+          "path": "src/solar_fleet/static/collection-coverage.js",
+          "lines": 26,
+          "nonblank": 23
+        },
+        {
           "path": "src/solar_fleet/static/collection-editor.js",
-          "lines": 75,
-          "nonblank": 73
+          "lines": 97,
+          "nonblank": 95
+        },
+        {
+          "path": "src/solar_fleet/static/command-review.js",
+          "lines": 66,
+          "nonblank": 62
         },
         {
           "path": "src/solar_fleet/static/commissioning-workspace.js",
           "lines": 7,
           "nonblank": 7
+        },
+        {
+          "path": "src/solar_fleet/static/comparison-workspace.js",
+          "lines": 247,
+          "nonblank": 245
+        },
+        {
+          "path": "src/solar_fleet/static/configuration-inspection.js",
+          "lines": 554,
+          "nonblank": 551
         },
         {
           "path": "src/solar_fleet/static/connection-guide.js",
@@ -771,23 +1111,28 @@
         },
         {
           "path": "src/solar_fleet/static/control-workspace.js",
-          "lines": 182,
-          "nonblank": 172
+          "lines": 508,
+          "nonblank": 489
+        },
+        {
+          "path": "src/solar_fleet/static/data-policy.js",
+          "lines": 32,
+          "nonblank": 30
         },
         {
           "path": "src/solar_fleet/static/data-workspace.js",
-          "lines": 248,
-          "nonblank": 235
+          "lines": 342,
+          "nonblank": 329
         },
         {
           "path": "src/solar_fleet/static/device-history.js",
-          "lines": 48,
-          "nonblank": 47
+          "lines": 63,
+          "nonblank": 62
         },
         {
           "path": "src/solar_fleet/static/device-live-monitor.js",
-          "lines": 115,
-          "nonblank": 114
+          "lines": 279,
+          "nonblank": 278
         },
         {
           "path": "src/solar_fleet/static/device-onboarding.js",
@@ -795,34 +1140,99 @@
           "nonblank": 74
         },
         {
+          "path": "src/solar_fleet/static/device-period-chart.js",
+          "lines": 242,
+          "nonblank": 236
+        },
+        {
           "path": "src/solar_fleet/static/device-report.js",
-          "lines": 62,
-          "nonblank": 59
+          "lines": 242,
+          "nonblank": 237
+        },
+        {
+          "path": "src/solar_fleet/static/device-vendor-chart.js",
+          "lines": 980,
+          "nonblank": 962
         },
         {
           "path": "src/solar_fleet/static/device-workspace.js",
-          "lines": 431,
-          "nonblank": 395
+          "lines": 809,
+          "nonblank": 777
         },
         {
           "path": "src/solar_fleet/static/deye-connection.js",
-          "lines": 76,
-          "nonblank": 73
+          "lines": 93,
+          "nonblank": 90
+        },
+        {
+          "path": "src/solar_fleet/static/directory-status.js",
+          "lines": 60,
+          "nonblank": 57
         },
         {
           "path": "src/solar_fleet/static/dispatch-plan.js",
-          "lines": 211,
-          "nonblank": 194
+          "lines": 291,
+          "nonblank": 273
         },
         {
           "path": "src/solar_fleet/static/ems-workspace.js",
-          "lines": 244,
-          "nonblank": 216
+          "lines": 300,
+          "nonblank": 273
+        },
+        {
+          "path": "src/solar_fleet/static/energy-allocation.js",
+          "lines": 113,
+          "nonblank": 110
+        },
+        {
+          "path": "src/solar_fleet/static/energy-calendar.js",
+          "lines": 482,
+          "nonblank": 470
+        },
+        {
+          "path": "src/solar_fleet/static/energy-distribution.js",
+          "lines": 96,
+          "nonblank": 93
         },
         {
           "path": "src/solar_fleet/static/energy-flow.js",
-          "lines": 566,
-          "nonblank": 510
+          "lines": 915,
+          "nonblank": 852
+        },
+        {
+          "path": "src/solar_fleet/static/energy-summary.js",
+          "lines": 225,
+          "nonblank": 218
+        },
+        {
+          "path": "src/solar_fleet/static/equipment-firmware-matrix.js",
+          "lines": 171,
+          "nonblank": 160
+        },
+        {
+          "path": "src/solar_fleet/static/equipment-labels.js",
+          "lines": 112,
+          "nonblank": 110
+        },
+        {
+          "path": "src/solar_fleet/static/equipment-metadata.js",
+          "lines": 52,
+          "nonblank": 51
+        },
+        {
+          "path": "src/solar_fleet/static/equipment-review-center.js",
+          "lines": 275,
+          "nonblank": 269
+        },
+        {
+          "path": "src/solar_fleet/static/equipment-scope-select.js",
+          "lines": 95,
+          "nonblank": 92
+        },
+        {
+          "path": "src/solar_fleet/static/equipment-visuals.js",
+          "lines": 73,
+          "nonblank": 70
         },
         {
           "path": "src/solar_fleet/static/firmware-workspace.js",
@@ -830,19 +1240,24 @@
           "nonblank": 89
         },
         {
+          "path": "src/solar_fleet/static/fleet-plant-directory.js",
+          "lines": 979,
+          "nonblank": 972
+        },
+        {
           "path": "src/solar_fleet/static/geographic-map.js",
-          "lines": 73,
-          "nonblank": 71
+          "lines": 96,
+          "nonblank": 94
         },
         {
           "path": "src/solar_fleet/static/gis-map.js",
-          "lines": 50,
-          "nonblank": 49
+          "lines": 215,
+          "nonblank": 213
         },
         {
           "path": "src/solar_fleet/static/goodwe-connection.js",
-          "lines": 41,
-          "nonblank": 40
+          "lines": 45,
+          "nonblank": 44
         },
         {
           "path": "src/solar_fleet/static/hourly-price-editor.js",
@@ -851,13 +1266,13 @@
         },
         {
           "path": "src/solar_fleet/static/i18n.js",
-          "lines": 427,
-          "nonblank": 427
+          "lines": 570,
+          "nonblank": 570
         },
         {
           "path": "src/solar_fleet/static/icons.js",
-          "lines": 150,
-          "nonblank": 150
+          "lines": 175,
+          "nonblank": 173
         },
         {
           "path": "src/solar_fleet/static/import-tariff-editor.js",
@@ -866,8 +1281,13 @@
         },
         {
           "path": "src/solar_fleet/static/incident-center.js",
-          "lines": 268,
-          "nonblank": 264
+          "lines": 464,
+          "nonblank": 460
+        },
+        {
+          "path": "src/solar_fleet/static/incident-draft.js",
+          "lines": 42,
+          "nonblank": 41
         },
         {
           "path": "src/solar_fleet/static/incident-workspace.js",
@@ -875,19 +1295,34 @@
           "nonblank": 5
         },
         {
+          "path": "src/solar_fleet/static/inverter-energy.js",
+          "lines": 75,
+          "nonblank": 71
+        },
+        {
           "path": "src/solar_fleet/static/journal-workspace.js",
-          "lines": 577,
-          "nonblank": 518
+          "lines": 748,
+          "nonblank": 689
         },
         {
           "path": "src/solar_fleet/static/live.js",
-          "lines": 54,
-          "nonblank": 54
+          "lines": 93,
+          "nonblank": 93
         },
         {
           "path": "src/solar_fleet/static/maintenance-workspace.js",
-          "lines": 1182,
-          "nonblank": 1053
+          "lines": 1254,
+          "nonblank": 1124
+        },
+        {
+          "path": "src/solar_fleet/static/map-provider.js",
+          "lines": 114,
+          "nonblank": 111
+        },
+        {
+          "path": "src/solar_fleet/static/map-settings.js",
+          "lines": 55,
+          "nonblank": 54
         },
         {
           "path": "src/solar_fleet/static/mapping-workspace.js",
@@ -905,34 +1340,54 @@
           "nonblank": 59
         },
         {
+          "path": "src/solar_fleet/static/mode-settings.js",
+          "lines": 156,
+          "nonblank": 153
+        },
+        {
           "path": "src/solar_fleet/static/model-workspace.js",
-          "lines": 127,
-          "nonblank": 121
+          "lines": 160,
+          "nonblank": 154
+        },
+        {
+          "path": "src/solar_fleet/static/multi-inverter-report.js",
+          "lines": 469,
+          "nonblank": 458
+        },
+        {
+          "path": "src/solar_fleet/static/multi-station-report.js",
+          "lines": 664,
+          "nonblank": 644
         },
         {
           "path": "src/solar_fleet/static/native-device.js",
-          "lines": 90,
-          "nonblank": 89
+          "lines": 157,
+          "nonblank": 153
         },
         {
           "path": "src/solar_fleet/static/native-readings.js",
-          "lines": 52,
-          "nonblank": 51
+          "lines": 155,
+          "nonblank": 153
         },
         {
           "path": "src/solar_fleet/static/network-workspace.js",
-          "lines": 61,
-          "nonblank": 60
+          "lines": 103,
+          "nonblank": 102
         },
         {
           "path": "src/solar_fleet/static/observation-panels.js",
-          "lines": 36,
-          "nonblank": 35
+          "lines": 44,
+          "nonblank": 43
+        },
+        {
+          "path": "src/solar_fleet/static/operating-mode.js",
+          "lines": 63,
+          "nonblank": 61
         },
         {
           "path": "src/solar_fleet/static/panel-expand.js",
-          "lines": 63,
-          "nonblank": 61
+          "lines": 133,
+          "nonblank": 131
         },
         {
           "path": "src/solar_fleet/static/planning-editor.js",
@@ -940,24 +1395,59 @@
           "nonblank": 94
         },
         {
+          "path": "src/solar_fleet/static/plant-inverter-history.js",
+          "lines": 60,
+          "nonblank": 58
+        },
+        {
           "path": "src/solar_fleet/static/plant-media.js",
-          "lines": 24,
-          "nonblank": 22
+          "lines": 39,
+          "nonblank": 36
         },
         {
           "path": "src/solar_fleet/static/plant-workspace.js",
-          "lines": 668,
-          "nonblank": 616
+          "lines": 1190,
+          "nonblank": 1140
         },
         {
           "path": "src/solar_fleet/static/reading-refresh.js",
-          "lines": 23,
-          "nonblank": 21
+          "lines": 31,
+          "nonblank": 29
+        },
+        {
+          "path": "src/solar_fleet/static/related-batteries.js",
+          "lines": 99,
+          "nonblank": 96
+        },
+        {
+          "path": "src/solar_fleet/static/report-center.js",
+          "lines": 39,
+          "nonblank": 38
+        },
+        {
+          "path": "src/solar_fleet/static/report-schedules.js",
+          "lines": 171,
+          "nonblank": 157
+        },
+        {
+          "path": "src/solar_fleet/static/report-workbook.js",
+          "lines": 72,
+          "nonblank": 66
         },
         {
           "path": "src/solar_fleet/static/report-workspace.js",
-          "lines": 116,
-          "nonblank": 113
+          "lines": 304,
+          "nonblank": 301
+        },
+        {
+          "path": "src/solar_fleet/static/report-zip.js",
+          "lines": 56,
+          "nonblank": 51
+        },
+        {
+          "path": "src/solar_fleet/static/reported-identity.js",
+          "lines": 96,
+          "nonblank": 88
         },
         {
           "path": "src/solar_fleet/static/rule-action-fields.js",
@@ -966,13 +1456,13 @@
         },
         {
           "path": "src/solar_fleet/static/rule-editor.js",
-          "lines": 135,
-          "nonblank": 134
+          "lines": 136,
+          "nonblank": 135
         },
         {
           "path": "src/solar_fleet/static/rule-overview.js",
-          "lines": 56,
-          "nonblank": 53
+          "lines": 61,
+          "nonblank": 58
         },
         {
           "path": "src/solar_fleet/static/schedule-editor.js",
@@ -981,8 +1471,8 @@
         },
         {
           "path": "src/solar_fleet/static/schedule-planner.js",
-          "lines": 86,
-          "nonblank": 84
+          "lines": 115,
+          "nonblank": 113
         },
         {
           "path": "src/solar_fleet/static/schedule-timeline.js",
@@ -991,53 +1481,128 @@
         },
         {
           "path": "src/solar_fleet/static/schedule-week-grid.js",
-          "lines": 89,
-          "nonblank": 88
+          "lines": 106,
+          "nonblank": 105
         },
         {
           "path": "src/solar_fleet/static/schedule-workspace.js",
-          "lines": 43,
-          "nonblank": 40
+          "lines": 92,
+          "nonblank": 89
         },
         {
           "path": "src/solar_fleet/static/schema-form.js",
-          "lines": 184,
-          "nonblank": 183
+          "lines": 325,
+          "nonblank": 321
+        },
+        {
+          "path": "src/solar_fleet/static/series-spacing.js",
+          "lines": 15,
+          "nonblank": 14
         },
         {
           "path": "src/solar_fleet/static/settings-workspace.js",
-          "lines": 595,
-          "nonblank": 553
+          "lines": 603,
+          "nonblank": 565
+        },
+        {
+          "path": "src/solar_fleet/static/side-panel.js",
+          "lines": 27,
+          "nonblank": 24
         },
         {
           "path": "src/solar_fleet/static/site-overview-workspace.js",
-          "lines": 281,
-          "nonblank": 273
+          "lines": 930,
+          "nonblank": 915
+        },
+        {
+          "path": "src/solar_fleet/static/site-sharing.js",
+          "lines": 159,
+          "nonblank": 157
+        },
+        {
+          "path": "src/solar_fleet/static/station-power-panels.js",
+          "lines": 304,
+          "nonblank": 298
         },
         {
           "path": "src/solar_fleet/static/topology-view.js",
-          "lines": 247,
-          "nonblank": 225
+          "lines": 498,
+          "nonblank": 490
         },
         {
           "path": "src/solar_fleet/static/ui-visuals.js",
-          "lines": 100,
-          "nonblank": 95
+          "lines": 107,
+          "nonblank": 101
+        },
+        {
+          "path": "src/solar_fleet/static/vendor-alarm-history.js",
+          "lines": 880,
+          "nonblank": 860
+        },
+        {
+          "path": "src/solar_fleet/static/vendor-control-history.js",
+          "lines": 193,
+          "nonblank": 190
+        },
+        {
+          "path": "src/solar_fleet/static/vendor-documentation.js",
+          "lines": 73,
+          "nonblank": 71
+        },
+        {
+          "path": "src/solar_fleet/static/vendor-freshness.js",
+          "lines": 127,
+          "nonblank": 116
+        },
+        {
+          "path": "src/solar_fleet/static/vendor-live-panel.js",
+          "lines": 162,
+          "nonblank": 156
+        },
+        {
+          "path": "src/solar_fleet/static/vendor-power-chart.js",
+          "lines": 365,
+          "nonblank": 362
+        },
+        {
+          "path": "src/solar_fleet/static/vendor-report-center.js",
+          "lines": 426,
+          "nonblank": 418
         },
         {
           "path": "src/solar_fleet/static/vendor-report.js",
-          "lines": 52,
-          "nonblank": 48
+          "lines": 163,
+          "nonblank": 154
+        },
+        {
+          "path": "src/solar_fleet/static/vendor-saved-reports.js",
+          "lines": 134,
+          "nonblank": 133
+        },
+        {
+          "path": "src/solar_fleet/static/vendor-series-csv.js",
+          "lines": 32,
+          "nonblank": 30
+        },
+        {
+          "path": "src/solar_fleet/static/warranty-inspection.js",
+          "lines": 81,
+          "nonblank": 78
+        },
+        {
+          "path": "src/solar_fleet/static/wide-table.js",
+          "lines": 195,
+          "nonblank": 189
         },
         {
           "path": "src/solar_fleet/static/workbench.js",
-          "lines": 2074,
-          "nonblank": 2071
+          "lines": 2015,
+          "nonblank": 2011
         },
         {
           "path": "src/solar_fleet/static/workspace.js",
-          "lines": 3419,
-          "nonblank": 3405
+          "lines": 3828,
+          "nonblank": 3811
         }
       ]
     },
@@ -1045,13 +1610,13 @@
       "key": "frontend_style",
       "label": "Frontend CSS / HTML",
       "files": 2,
-      "lines": 9120,
-      "nonblank": 8373,
+      "lines": 13213,
+      "nonblank": 12410,
       "entries": [
         {
           "path": "src/solar_fleet/static/app.css",
-          "lines": 9097,
-          "nonblank": 8350
+          "lines": 13190,
+          "nonblank": 12387
         },
         {
           "path": "src/solar_fleet/static/index.html",
@@ -1063,9 +1628,9 @@
     {
       "key": "backend_tests",
       "label": "Test BE / simulator / fixture",
-      "files": 121,
-      "lines": 23712,
-      "nonblank": 20169,
+      "files": 215,
+      "lines": 52364,
+      "nonblank": 44984,
       "entries": [
         {
           "path": "tests/cloud_fixture.py",
@@ -1083,14 +1648,39 @@
           "nonblank": 336
         },
         {
+          "path": "tests/test_alarm_monitoring_contract.py",
+          "lines": 209,
+          "nonblank": 184
+        },
+        {
           "path": "tests/test_alert_persistence.py",
           "lines": 82,
           "nonblank": 70
         },
         {
+          "path": "tests/test_analytics_execution.py",
+          "lines": 43,
+          "nonblank": 37
+        },
+        {
+          "path": "tests/test_archive_capacity.py",
+          "lines": 98,
+          "nonblank": 82
+        },
+        {
+          "path": "tests/test_archive_compression.py",
+          "lines": 144,
+          "nonblank": 124
+        },
+        {
           "path": "tests/test_authority_revision_fences.py",
           "lines": 251,
           "nonblank": 218
+        },
+        {
+          "path": "tests/test_battery_comparison.py",
+          "lines": 69,
+          "nonblank": 62
         },
         {
           "path": "tests/test_battery_health.py",
@@ -1113,9 +1703,34 @@
           "nonblank": 117
         },
         {
+          "path": "tests/test_chart_refresh_cadence.py",
+          "lines": 74,
+          "nonblank": 62
+        },
+        {
+          "path": "tests/test_cloud_control_trials.py",
+          "lines": 531,
+          "nonblank": 475
+        },
+        {
+          "path": "tests/test_cloud_order_correlation.py",
+          "lines": 592,
+          "nonblank": 519
+        },
+        {
           "path": "tests/test_cloud_read_boundaries.py",
           "lines": 47,
           "nonblank": 38
+        },
+        {
+          "path": "tests/test_cloud_trial_evidence.py",
+          "lines": 87,
+          "nonblank": 74
+        },
+        {
+          "path": "tests/test_collection_rotation.py",
+          "lines": 214,
+          "nonblank": 183
         },
         {
           "path": "tests/test_command_origin.py",
@@ -1123,14 +1738,59 @@
           "nonblank": 52
         },
         {
+          "path": "tests/test_commissioning_evidence.py",
+          "lines": 465,
+          "nonblank": 400
+        },
+        {
           "path": "tests/test_community_inverters.py",
           "lines": 241,
           "nonblank": 201
         },
         {
+          "path": "tests/test_comparison_api.py",
+          "lines": 359,
+          "nonblank": 316
+        },
+        {
+          "path": "tests/test_comparison_exports.py",
+          "lines": 282,
+          "nonblank": 249
+        },
+        {
+          "path": "tests/test_configuration_acquisition.py",
+          "lines": 278,
+          "nonblank": 228
+        },
+        {
+          "path": "tests/test_configuration_catalogue.py",
+          "lines": 395,
+          "nonblank": 352
+        },
+        {
+          "path": "tests/test_configuration_inspection.py",
+          "lines": 698,
+          "nonblank": 612
+        },
+        {
+          "path": "tests/test_configuration_read.py",
+          "lines": 143,
+          "nonblank": 111
+        },
+        {
+          "path": "tests/test_configuration_warning_privacy.py",
+          "lines": 34,
+          "nonblank": 27
+        },
+        {
+          "path": "tests/test_connection_status_projection.py",
+          "lines": 136,
+          "nonblank": 118
+        },
+        {
           "path": "tests/test_control.py",
-          "lines": 562,
-          "nonblank": 477
+          "lines": 616,
+          "nonblank": 521
         },
         {
           "path": "tests/test_control_integration_disable.py",
@@ -1138,14 +1798,29 @@
           "nonblank": 75
         },
         {
+          "path": "tests/test_control_ownership.py",
+          "lines": 146,
+          "nonblank": 126
+        },
+        {
+          "path": "tests/test_control_readback_polling.py",
+          "lines": 250,
+          "nonblank": 210
+        },
+        {
+          "path": "tests/test_control_trials.py",
+          "lines": 1603,
+          "nonblank": 1413
+        },
+        {
           "path": "tests/test_control_workspace.py",
-          "lines": 78,
-          "nonblank": 65
+          "lines": 179,
+          "nonblank": 152
         },
         {
           "path": "tests/test_controller.py",
-          "lines": 477,
-          "nonblank": 414
+          "lines": 605,
+          "nonblank": 520
         },
         {
           "path": "tests/test_credential_revision.py",
@@ -1158,6 +1833,16 @@
           "nonblank": 108
         },
         {
+          "path": "tests/test_data_maintenance.py",
+          "lines": 370,
+          "nonblank": 315
+        },
+        {
+          "path": "tests/test_data_policy.py",
+          "lines": 166,
+          "nonblank": 144
+        },
+        {
           "path": "tests/test_dessmonitor_adapter.py",
           "lines": 282,
           "nonblank": 251
@@ -1168,24 +1853,59 @@
           "nonblank": 174
         },
         {
+          "path": "tests/test_device_charts.py",
+          "lines": 431,
+          "nonblank": 373
+        },
+        {
+          "path": "tests/test_device_information.py",
+          "lines": 522,
+          "nonblank": 466
+        },
+        {
+          "path": "tests/test_device_operation_report.py",
+          "lines": 157,
+          "nonblank": 134
+        },
+        {
+          "path": "tests/test_device_period_charts.py",
+          "lines": 298,
+          "nonblank": 252
+        },
+        {
           "path": "tests/test_device_reports.py",
-          "lines": 65,
-          "nonblank": 53
+          "lines": 144,
+          "nonblank": 125
+        },
+        {
+          "path": "tests/test_device_warranty.py",
+          "lines": 367,
+          "nonblank": 301
+        },
+        {
+          "path": "tests/test_device_warranty_api.py",
+          "lines": 91,
+          "nonblank": 81
         },
         {
           "path": "tests/test_device_workspace.py",
-          "lines": 114,
-          "nonblank": 87
+          "lines": 134,
+          "nonblank": 105
         },
         {
           "path": "tests/test_deye.py",
-          "lines": 343,
-          "nonblank": 275
+          "lines": 1173,
+          "nonblank": 1005
         },
         {
           "path": "tests/test_deye_connection.py",
-          "lines": 263,
-          "nonblank": 228
+          "lines": 699,
+          "nonblank": 629
+        },
+        {
+          "path": "tests/test_deye_device_charts.py",
+          "lines": 416,
+          "nonblank": 363
         },
         {
           "path": "tests/test_deye_hybrid_modbus.py",
@@ -1194,8 +1914,13 @@
         },
         {
           "path": "tests/test_deye_mqtt_bridge.py",
-          "lines": 411,
-          "nonblank": 328
+          "lines": 415,
+          "nonblank": 332
+        },
+        {
+          "path": "tests/test_dispatch_attempt.py",
+          "lines": 249,
+          "nonblank": 217
         },
         {
           "path": "tests/test_dispatch_optimizer.py",
@@ -1203,9 +1928,14 @@
           "nonblank": 67
         },
         {
+          "path": "tests/test_ems_inputs.py",
+          "lines": 286,
+          "nonblank": 236
+        },
+        {
           "path": "tests/test_ems_optimizer.py",
-          "lines": 333,
-          "nonblank": 284
+          "lines": 450,
+          "nonblank": 391
         },
         {
           "path": "tests/test_ems_workspace.py",
@@ -1213,9 +1943,24 @@
           "nonblank": 179
         },
         {
+          "path": "tests/test_energy_distribution.py",
+          "lines": 134,
+          "nonblank": 118
+        },
+        {
           "path": "tests/test_energy_flow_snapshot.py",
           "lines": 70,
           "nonblank": 60
+        },
+        {
+          "path": "tests/test_equipment_reading_deadlines.py",
+          "lines": 113,
+          "nonblank": 98
+        },
+        {
+          "path": "tests/test_equipment_relationships.py",
+          "lines": 382,
+          "nonblank": 344
         },
         {
           "path": "tests/test_ev_fleet_and_market.py",
@@ -1239,8 +1984,8 @@
         },
         {
           "path": "tests/test_extension_data_stream.py",
-          "lines": 398,
-          "nonblank": 343
+          "lines": 450,
+          "nonblank": 391
         },
         {
           "path": "tests/test_eybond_collector_engine.py",
@@ -1249,8 +1994,23 @@
         },
         {
           "path": "tests/test_eybond_solarman_v5.py",
-          "lines": 107,
-          "nonblank": 89
+          "lines": 130,
+          "nonblank": 107
+        },
+        {
+          "path": "tests/test_firmware_matrix.py",
+          "lines": 185,
+          "nonblank": 160
+        },
+        {
+          "path": "tests/test_fleet_operations.py",
+          "lines": 583,
+          "nonblank": 503
+        },
+        {
+          "path": "tests/test_forecast_feedback.py",
+          "lines": 68,
+          "nonblank": 59
         },
         {
           "path": "tests/test_full_workspace_navigation.py",
@@ -1268,24 +2028,104 @@
           "nonblank": 91
         },
         {
+          "path": "tests/test_goodwe_battery_detail.py",
+          "lines": 183,
+          "nonblank": 169
+        },
+        {
+          "path": "tests/test_goodwe_battery_settings_target.py",
+          "lines": 359,
+          "nonblank": 320
+        },
+        {
           "path": "tests/test_goodwe_connection.py",
-          "lines": 180,
-          "nonblank": 151
+          "lines": 212,
+          "nonblank": 180
+        },
+        {
+          "path": "tests/test_goodwe_control_history.py",
+          "lines": 477,
+          "nonblank": 406
+        },
+        {
+          "path": "tests/test_goodwe_control_transport.py",
+          "lines": 273,
+          "nonblank": 234
+        },
+        {
+          "path": "tests/test_goodwe_downlinks.py",
+          "lines": 248,
+          "nonblank": 218
+        },
+        {
+          "path": "tests/test_goodwe_energy_allocation.py",
+          "lines": 99,
+          "nonblank": 78
+        },
+        {
+          "path": "tests/test_goodwe_library_integration.py",
+          "lines": 46,
+          "nonblank": 37
+        },
+        {
+          "path": "tests/test_goodwe_local_acquisition.py",
+          "lines": 212,
+          "nonblank": 172
+        },
+        {
+          "path": "tests/test_goodwe_local_adapter.py",
+          "lines": 359,
+          "nonblank": 305
         },
         {
           "path": "tests/test_goodwe_local_client.py",
-          "lines": 231,
-          "nonblank": 194
+          "lines": 319,
+          "nonblank": 264
+        },
+        {
+          "path": "tests/test_goodwe_numeric_compiler.py",
+          "lines": 225,
+          "nonblank": 191
         },
         {
           "path": "tests/test_goodwe_plus.py",
-          "lines": 248,
-          "nonblank": 209
+          "lines": 361,
+          "nonblank": 310
+        },
+        {
+          "path": "tests/test_goodwe_power_curve.py",
+          "lines": 295,
+          "nonblank": 256
+        },
+        {
+          "path": "tests/test_goodwe_protocol_repair.py",
+          "lines": 460,
+          "nonblank": 386
+        },
+        {
+          "path": "tests/test_goodwe_sec3000c_profile.py",
+          "lines": 182,
+          "nonblank": 149
         },
         {
           "path": "tests/test_goodwe_sems_client.py",
           "lines": 276,
           "nonblank": 243
+        },
+        {
+          "path": "tests/test_goodwe_station_backfill.py",
+          "lines": 568,
+          "nonblank": 475
+        },
+        {
+          "path": "tests/test_goodwe_station_energy.py",
+          "lines": 374,
+          "nonblank": 318
+        },
+        {
+          "path": "tests/test_goodwe_tou_compiler.py",
+          "lines": 370,
+          "nonblank": 328
         },
         {
           "path": "tests/test_grid_code_and_meters.py",
@@ -1343,14 +2183,24 @@
           "nonblank": 267
         },
         {
+          "path": "tests/test_incident_maintenance_privacy.py",
+          "lines": 214,
+          "nonblank": 198
+        },
+        {
           "path": "tests/test_incident_workspace_full.py",
           "lines": 276,
           "nonblank": 235
         },
         {
           "path": "tests/test_journal_and_realtime_workspace.py",
-          "lines": 438,
-          "nonblank": 394
+          "lines": 490,
+          "nonblank": 441
+        },
+        {
+          "path": "tests/test_journal_search_contract.py",
+          "lines": 254,
+          "nonblank": 227
         },
         {
           "path": "tests/test_legacy_reconciliation.py",
@@ -1364,8 +2214,13 @@
         },
         {
           "path": "tests/test_local_agent_daemon.py",
-          "lines": 182,
-          "nonblank": 150
+          "lines": 465,
+          "nonblank": 406
+        },
+        {
+          "path": "tests/test_logger_network_receipt.py",
+          "lines": 61,
+          "nonblank": 53
         },
         {
           "path": "tests/test_maintenance_execution.py",
@@ -1393,6 +2248,11 @@
           "nonblank": 368
         },
         {
+          "path": "tests/test_map_settings.py",
+          "lines": 77,
+          "nonblank": 65
+        },
+        {
           "path": "tests/test_mapping_workspace.py",
           "lines": 218,
           "nonblank": 197
@@ -1403,9 +2263,19 @@
           "nonblank": 551
         },
         {
+          "path": "tests/test_mode_settings.py",
+          "lines": 356,
+          "nonblank": 321
+        },
+        {
           "path": "tests/test_model_library.py",
-          "lines": 306,
-          "nonblank": 257
+          "lines": 386,
+          "nonblank": 326
+        },
+        {
+          "path": "tests/test_monitoring_archive_pressure.py",
+          "lines": 79,
+          "nonblank": 72
         },
         {
           "path": "tests/test_mpc_controller.py",
@@ -1423,6 +2293,11 @@
           "nonblank": 102
         },
         {
+          "path": "tests/test_observation_archive.py",
+          "lines": 130,
+          "nonblank": 108
+        },
+        {
           "path": "tests/test_observed_energy.py",
           "lines": 92,
           "nonblank": 74
@@ -1431,6 +2306,11 @@
           "path": "tests/test_onboarding_scanner.py",
           "lines": 55,
           "nonblank": 44
+        },
+        {
+          "path": "tests/test_operating_mode.py",
+          "lines": 207,
+          "nonblank": 176
         },
         {
           "path": "tests/test_overview_and_conflicts.py",
@@ -1454,8 +2334,8 @@
         },
         {
           "path": "tests/test_plant_workspace.py",
-          "lines": 93,
-          "nonblank": 76
+          "lines": 316,
+          "nonblank": 276
         },
         {
           "path": "tests/test_pq_and_scheduler.py",
@@ -1464,8 +2344,8 @@
         },
         {
           "path": "tests/test_predbat_and_genset.py",
-          "lines": 407,
-          "nonblank": 361
+          "lines": 400,
+          "nonblank": 354
         },
         {
           "path": "tests/test_preview_authorization.py",
@@ -1479,13 +2359,18 @@
         },
         {
           "path": "tests/test_reading_refresh.py",
-          "lines": 66,
-          "nonblank": 57
+          "lines": 74,
+          "nonblank": 65
+        },
+        {
+          "path": "tests/test_realtime_vendor_cache.py",
+          "lines": 69,
+          "nonblank": 61
         },
         {
           "path": "tests/test_reconciliation_safety.py",
-          "lines": 68,
-          "nonblank": 58
+          "lines": 118,
+          "nonblank": 100
         },
         {
           "path": "tests/test_report_cost_snapshot.py",
@@ -1493,14 +2378,39 @@
           "nonblank": 80
         },
         {
+          "path": "tests/test_report_schedules.py",
+          "lines": 112,
+          "nonblank": 97
+        },
+        {
           "path": "tests/test_report_workspace.py",
-          "lines": 161,
-          "nonblank": 142
+          "lines": 186,
+          "nonblank": 163
+        },
+        {
+          "path": "tests/test_reported_tariffs.py",
+          "lines": 349,
+          "nonblank": 306
+        },
+        {
+          "path": "tests/test_requested_settings.py",
+          "lines": 306,
+          "nonblank": 269
+        },
+        {
+          "path": "tests/test_reusable_control_profiles.py",
+          "lines": 237,
+          "nonblank": 191
         },
         {
           "path": "tests/test_rollout_authorization.py",
           "lines": 296,
           "nonblank": 266
+        },
+        {
+          "path": "tests/test_rollout_preview_validity.py",
+          "lines": 99,
+          "nonblank": 87
         },
         {
           "path": "tests/test_rules.py",
@@ -1519,8 +2429,8 @@
         },
         {
           "path": "tests/test_security_app.py",
-          "lines": 171,
-          "nonblank": 138
+          "lines": 232,
+          "nonblank": 192
         },
         {
           "path": "tests/test_security_revision_fences.py",
@@ -1531,6 +2441,16 @@
           "path": "tests/test_session_concurrency.py",
           "lines": 25,
           "nonblank": 20
+        },
+        {
+          "path": "tests/test_setting_observation_integrity.py",
+          "lines": 192,
+          "nonblank": 165
+        },
+        {
+          "path": "tests/test_setting_ranges.py",
+          "lines": 100,
+          "nonblank": 85
         },
         {
           "path": "tests/test_settings_and_admin_workspace.py",
@@ -1546,6 +2466,21 @@
           "path": "tests/test_sidebar_contracts.py",
           "lines": 103,
           "nonblank": 88
+        },
+        {
+          "path": "tests/test_sidebar_data_privacy.py",
+          "lines": 147,
+          "nonblank": 121
+        },
+        {
+          "path": "tests/test_site_sharing.py",
+          "lines": 484,
+          "nonblank": 428
+        },
+        {
+          "path": "tests/test_site_sharing_mutations.py",
+          "lines": 377,
+          "nonblank": 348
         },
         {
           "path": "tests/test_smartess_local_client.py",
@@ -1588,9 +2523,19 @@
           "nonblank": 28
         },
         {
+          "path": "tests/test_station_archive_history.py",
+          "lines": 123,
+          "nonblank": 98
+        },
+        {
+          "path": "tests/test_station_history_fetch.py",
+          "lines": 275,
+          "nonblank": 233
+        },
+        {
           "path": "tests/test_station_reports.py",
-          "lines": 146,
-          "nonblank": 127
+          "lines": 337,
+          "nonblank": 297
         },
         {
           "path": "tests/test_sungrow_adapter.py",
@@ -1606,6 +2551,31 @@
           "path": "tests/test_sungrow_shx_client.py",
           "lines": 259,
           "nonblank": 207
+        },
+        {
+          "path": "tests/test_sve.py",
+          "lines": 1191,
+          "nonblank": 1050
+        },
+        {
+          "path": "tests/test_sve_hybrid_mppt.py",
+          "lines": 28,
+          "nonblank": 22
+        },
+        {
+          "path": "tests/test_sve_month_boundaries.py",
+          "lines": 179,
+          "nonblank": 142
+        },
+        {
+          "path": "tests/test_sve_normalize.py",
+          "lines": 536,
+          "nonblank": 453
+        },
+        {
+          "path": "tests/test_synchronous_control_receipts.py",
+          "lines": 295,
+          "nonblank": 237
         },
         {
           "path": "tests/test_tariff_engine.py",
@@ -1628,9 +2598,54 @@
           "nonblank": 49
         },
         {
+          "path": "tests/test_topology_read_model.py",
+          "lines": 41,
+          "nonblank": 34
+        },
+        {
+          "path": "tests/test_topology_relationships.py",
+          "lines": 264,
+          "nonblank": 233
+        },
+        {
           "path": "tests/test_transport_guard.py",
           "lines": 137,
           "nonblank": 111
+        },
+        {
+          "path": "tests/test_trial_journal.py",
+          "lines": 128,
+          "nonblank": 111
+        },
+        {
+          "path": "tests/test_vendor_alarm_history.py",
+          "lines": 822,
+          "nonblank": 685
+        },
+        {
+          "path": "tests/test_vendor_alarm_history_api.py",
+          "lines": 217,
+          "nonblank": 191
+        },
+        {
+          "path": "tests/test_vendor_callback_evidence.py",
+          "lines": 358,
+          "nonblank": 298
+        },
+        {
+          "path": "tests/test_vendor_control_history.py",
+          "lines": 183,
+          "nonblank": 151
+        },
+        {
+          "path": "tests/test_vendor_display_metadata.py",
+          "lines": 86,
+          "nonblank": 79
+        },
+        {
+          "path": "tests/test_vendor_documentation.py",
+          "lines": 50,
+          "nonblank": 45
         },
         {
           "path": "tests/test_vendor_history_contracts.py",
@@ -1653,6 +2668,26 @@
           "nonblank": 59
         },
         {
+          "path": "tests/test_vendor_report_export.py",
+          "lines": 154,
+          "nonblank": 136
+        },
+        {
+          "path": "tests/test_vendor_request_diagnostics.py",
+          "lines": 209,
+          "nonblank": 185
+        },
+        {
+          "path": "tests/test_vendor_saved_reports.py",
+          "lines": 80,
+          "nonblank": 66
+        },
+        {
+          "path": "tests/test_vendor_station_clock.py",
+          "lines": 140,
+          "nonblank": 121
+        },
+        {
           "path": "tests/test_vpp_and_optimizer.py",
           "lines": 292,
           "nonblank": 246
@@ -1669,22 +2704,72 @@
         },
         {
           "path": "tests/ui_fixture.py",
-          "lines": 257,
-          "nonblank": 230
+          "lines": 259,
+          "nonblank": 232
         }
       ]
     },
     {
       "key": "browser_tests",
       "label": "Test UI / browser fixture",
-      "files": 32,
-      "lines": 3217,
-      "nonblank": 2914,
+      "files": 140,
+      "lines": 27555,
+      "nonblank": 25101,
       "entries": [
         {
+          "path": "ui_tests/build_ui_review_bundle.py",
+          "lines": 236,
+          "nonblank": 224
+        },
+        {
+          "path": "ui_tests/capture_all_ui.py",
+          "lines": 251,
+          "nonblank": 229
+        },
+        {
+          "path": "ui_tests/capture_ui_audit.py",
+          "lines": 278,
+          "nonblank": 250
+        },
+        {
+          "path": "ui_tests/capture_ui_conditional.py",
+          "lines": 186,
+          "nonblank": 171
+        },
+        {
+          "path": "ui_tests/capture_ui_deep.py",
+          "lines": 266,
+          "nonblank": 244
+        },
+        {
+          "path": "ui_tests/capture_ui_extra.py",
+          "lines": 219,
+          "nonblank": 196
+        },
+        {
+          "path": "ui_tests/capture_ui_remaining.py",
+          "lines": 286,
+          "nonblank": 259
+        },
+        {
           "path": "ui_tests/conftest.py",
-          "lines": 123,
-          "nonblank": 110
+          "lines": 142,
+          "nonblank": 127
+        },
+        {
+          "path": "ui_tests/test_alarm_monitoring_hierarchy.py",
+          "lines": 151,
+          "nonblank": 139
+        },
+        {
+          "path": "ui_tests/test_archive_capacity.py",
+          "lines": 55,
+          "nonblank": 52
+        },
+        {
+          "path": "ui_tests/test_asset_directory_sort.py",
+          "lines": 198,
+          "nonblank": 178
         },
         {
           "path": "ui_tests/test_audit_workflows.py",
@@ -1692,9 +2777,74 @@
           "nonblank": 146
         },
         {
+          "path": "ui_tests/test_battery_port_context.py",
+          "lines": 130,
+          "nonblank": 119
+        },
+        {
           "path": "ui_tests/test_clear_ui_contract.py",
+          "lines": 277,
+          "nonblank": 256
+        },
+        {
+          "path": "ui_tests/test_collection_cadence.py",
+          "lines": 47,
+          "nonblank": 43
+        },
+        {
+          "path": "ui_tests/test_comparison_exports.py",
           "lines": 144,
-          "nonblank": 131
+          "nonblank": 134
+        },
+        {
+          "path": "ui_tests/test_comparison_workspace.py",
+          "lines": 327,
+          "nonblank": 304
+        },
+        {
+          "path": "ui_tests/test_configuration_catalogue_entries.py",
+          "lines": 226,
+          "nonblank": 210
+        },
+        {
+          "path": "ui_tests/test_configuration_inspection.py",
+          "lines": 442,
+          "nonblank": 418
+        },
+        {
+          "path": "ui_tests/test_connection_status_views.py",
+          "lines": 156,
+          "nonblank": 144
+        },
+        {
+          "path": "ui_tests/test_control_preview_units.py",
+          "lines": 48,
+          "nonblank": 41
+        },
+        {
+          "path": "ui_tests/test_control_schema_editor.py",
+          "lines": 463,
+          "nonblank": 418
+        },
+        {
+          "path": "ui_tests/test_control_task_layout.py",
+          "lines": 354,
+          "nonblank": 320
+        },
+        {
+          "path": "ui_tests/test_controller_readonly_presentation.py",
+          "lines": 186,
+          "nonblank": 169
+        },
+        {
+          "path": "ui_tests/test_css_cascade.py",
+          "lines": 35,
+          "nonblank": 28
+        },
+        {
+          "path": "ui_tests/test_data_policy.py",
+          "lines": 113,
+          "nonblank": 101
         },
         {
           "path": "ui_tests/test_deep_ui_profiles.py",
@@ -1702,14 +2852,54 @@
           "nonblank": 157
         },
         {
+          "path": "ui_tests/test_device_chart_live.py",
+          "lines": 174,
+          "nonblank": 153
+        },
+        {
+          "path": "ui_tests/test_device_family_captions.py",
+          "lines": 41,
+          "nonblank": 36
+        },
+        {
           "path": "ui_tests/test_device_report.py",
-          "lines": 165,
-          "nonblank": 154
+          "lines": 357,
+          "nonblank": 333
+        },
+        {
+          "path": "ui_tests/test_device_status_dial.py",
+          "lines": 364,
+          "nonblank": 322
+        },
+        {
+          "path": "ui_tests/test_device_vendor_chart.py",
+          "lines": 379,
+          "nonblank": 354
         },
         {
           "path": "ui_tests/test_deye_connection.py",
-          "lines": 109,
-          "nonblank": 95
+          "lines": 150,
+          "nonblank": 133
+        },
+        {
+          "path": "ui_tests/test_directory_status.py",
+          "lines": 95,
+          "nonblank": 90
+        },
+        {
+          "path": "ui_tests/test_dispatch_outcome.py",
+          "lines": 45,
+          "nonblank": 43
+        },
+        {
+          "path": "ui_tests/test_ems_compact_presentation.py",
+          "lines": 315,
+          "nonblank": 286
+        },
+        {
+          "path": "ui_tests/test_ems_input_states.py",
+          "lines": 86,
+          "nonblank": 81
         },
         {
           "path": "ui_tests/test_ems_observation_contract.py",
@@ -1717,9 +2907,74 @@
           "nonblank": 29
         },
         {
+          "path": "ui_tests/test_energy_allocation.py",
+          "lines": 94,
+          "nonblank": 84
+        },
+        {
+          "path": "ui_tests/test_energy_calendar.py",
+          "lines": 103,
+          "nonblank": 94
+        },
+        {
+          "path": "ui_tests/test_energy_distribution.py",
+          "lines": 153,
+          "nonblank": 139
+        },
+        {
           "path": "ui_tests/test_energy_flow_states.py",
-          "lines": 32,
-          "nonblank": 29
+          "lines": 239,
+          "nonblank": 220
+        },
+        {
+          "path": "ui_tests/test_energy_history_toolbar.py",
+          "lines": 93,
+          "nonblank": 89
+        },
+        {
+          "path": "ui_tests/test_energy_reference_refinement.py",
+          "lines": 365,
+          "nonblank": 341
+        },
+        {
+          "path": "ui_tests/test_energy_views_extended.py",
+          "lines": 371,
+          "nonblank": 339
+        },
+        {
+          "path": "ui_tests/test_equipment_actions.py",
+          "lines": 129,
+          "nonblank": 123
+        },
+        {
+          "path": "ui_tests/test_equipment_detail_hierarchy.py",
+          "lines": 244,
+          "nonblank": 228
+        },
+        {
+          "path": "ui_tests/test_equipment_labels.py",
+          "lines": 262,
+          "nonblank": 240
+        },
+        {
+          "path": "ui_tests/test_equipment_read_workflows.py",
+          "lines": 153,
+          "nonblank": 140
+        },
+        {
+          "path": "ui_tests/test_equipment_reading_expiry.py",
+          "lines": 149,
+          "nonblank": 137
+        },
+        {
+          "path": "ui_tests/test_equipment_review_center.py",
+          "lines": 142,
+          "nonblank": 123
+        },
+        {
+          "path": "ui_tests/test_equipment_scope_select.py",
+          "lines": 247,
+          "nonblank": 231
         },
         {
           "path": "ui_tests/test_explicit_calculations.py",
@@ -1727,9 +2982,24 @@
           "nonblank": 107
         },
         {
+          "path": "ui_tests/test_fleet_overview_signals.py",
+          "lines": 531,
+          "nonblank": 478
+        },
+        {
+          "path": "ui_tests/test_flow_scopes.py",
+          "lines": 167,
+          "nonblank": 153
+        },
+        {
           "path": "ui_tests/test_goodwe_connection.py",
-          "lines": 76,
-          "nonblank": 67
+          "lines": 81,
+          "nonblank": 72
+        },
+        {
+          "path": "ui_tests/test_google_map_settings.py",
+          "lines": 158,
+          "nonblank": 138
         },
         {
           "path": "ui_tests/test_import_tariffs.py",
@@ -1737,14 +3007,74 @@
           "nonblank": 23
         },
         {
+          "path": "ui_tests/test_inventory_live_focus.py",
+          "lines": 455,
+          "nonblank": 419
+        },
+        {
+          "path": "ui_tests/test_journal_compact_presentation.py",
+          "lines": 326,
+          "nonblank": 299
+        },
+        {
+          "path": "ui_tests/test_journal_equipment_catalog.py",
+          "lines": 106,
+          "nonblank": 97
+        },
+        {
+          "path": "ui_tests/test_journal_workflow_acceptance.py",
+          "lines": 85,
+          "nonblank": 77
+        },
+        {
           "path": "ui_tests/test_legacy_reuse_screens.py",
-          "lines": 172,
-          "nonblank": 162
+          "lines": 175,
+          "nonblank": 165
+        },
+        {
+          "path": "ui_tests/test_live_feed_lifecycle.py",
+          "lines": 109,
+          "nonblank": 94
+        },
+        {
+          "path": "ui_tests/test_live_refresh_recovery.py",
+          "lines": 383,
+          "nonblank": 347
+        },
+        {
+          "path": "ui_tests/test_live_scroll_position.py",
+          "lines": 43,
+          "nonblank": 38
+        },
+        {
+          "path": "ui_tests/test_local_transport_ports.py",
+          "lines": 26,
+          "nonblank": 23
+        },
+        {
+          "path": "ui_tests/test_maintenance_equipment_labels.py",
+          "lines": 50,
+          "nonblank": 44
+        },
+        {
+          "path": "ui_tests/test_maintenance_observation_states.py",
+          "lines": 72,
+          "nonblank": 69
         },
         {
           "path": "ui_tests/test_maintenance_screens.py",
           "lines": 75,
           "nonblank": 69
+        },
+        {
+          "path": "ui_tests/test_map_provider_help.py",
+          "lines": 84,
+          "nonblank": 79
+        },
+        {
+          "path": "ui_tests/test_map_workspace_polish.py",
+          "lines": 68,
+          "nonblank": 60
         },
         {
           "path": "ui_tests/test_mapping_screens.py",
@@ -1753,18 +3083,43 @@
         },
         {
           "path": "ui_tests/test_market_scenario_editor.py",
-          "lines": 92,
-          "nonblank": 84
+          "lines": 109,
+          "nonblank": 101
+        },
+        {
+          "path": "ui_tests/test_mobile_heading_actions.py",
+          "lines": 33,
+          "nonblank": 30
+        },
+        {
+          "path": "ui_tests/test_mode_settings.py",
+          "lines": 220,
+          "nonblank": 205
+        },
+        {
+          "path": "ui_tests/test_monitoring_copy_hierarchy.py",
+          "lines": 202,
+          "nonblank": 187
+        },
+        {
+          "path": "ui_tests/test_monitoring_hierarchy.py",
+          "lines": 145,
+          "nonblank": 133
+        },
+        {
+          "path": "ui_tests/test_native_device_tasks.py",
+          "lines": 336,
+          "nonblank": 311
         },
         {
           "path": "ui_tests/test_native_readings.py",
-          "lines": 78,
-          "nonblank": 69
+          "lines": 376,
+          "nonblank": 340
         },
         {
           "path": "ui_tests/test_observation_inspector.py",
-          "lines": 104,
-          "nonblank": 94
+          "lines": 124,
+          "nonblank": 112
         },
         {
           "path": "ui_tests/test_onboarding_records.py",
@@ -1772,29 +3127,69 @@
           "nonblank": 61
         },
         {
+          "path": "ui_tests/test_operating_mode.py",
+          "lines": 119,
+          "nonblank": 106
+        },
+        {
+          "path": "ui_tests/test_operational_forms_acceptance.py",
+          "lines": 127,
+          "nonblank": 113
+        },
+        {
           "path": "ui_tests/test_operations_screens.py",
-          "lines": 76,
-          "nonblank": 67
+          "lines": 75,
+          "nonblank": 66
+        },
+        {
+          "path": "ui_tests/test_overview_actions.py",
+          "lines": 284,
+          "nonblank": 260
+        },
+        {
+          "path": "ui_tests/test_panel_expansion.py",
+          "lines": 214,
+          "nonblank": 194
         },
         {
           "path": "ui_tests/test_planning_editor.py",
-          "lines": 36,
-          "nonblank": 29
+          "lines": 98,
+          "nonblank": 87
         },
         {
           "path": "ui_tests/test_plant_missing_metadata.py",
-          "lines": 76,
-          "nonblank": 69
+          "lines": 218,
+          "nonblank": 198
+        },
+        {
+          "path": "ui_tests/test_plant_portfolio_compact.py",
+          "lines": 406,
+          "nonblank": 363
         },
         {
           "path": "ui_tests/test_reading_refresh.py",
-          "lines": 38,
-          "nonblank": 35
+          "lines": 39,
+          "nonblank": 36
+        },
+        {
+          "path": "ui_tests/test_realtime_reading_events.py",
+          "lines": 133,
+          "nonblank": 115
         },
         {
           "path": "ui_tests/test_reference_style.py",
-          "lines": 81,
-          "nonblank": 74
+          "lines": 99,
+          "nonblank": 92
+        },
+        {
+          "path": "ui_tests/test_related_batteries.py",
+          "lines": 371,
+          "nonblank": 334
+        },
+        {
+          "path": "ui_tests/test_report_compact_presentation.py",
+          "lines": 178,
+          "nonblank": 158
         },
         {
           "path": "ui_tests/test_report_cost_snapshot.py",
@@ -1802,9 +3197,134 @@
           "nonblank": 28
         },
         {
+          "path": "ui_tests/test_reported_equipment_names.py",
+          "lines": 156,
+          "nonblank": 145
+        },
+        {
+          "path": "ui_tests/test_reported_identity.py",
+          "lines": 109,
+          "nonblank": 100
+        },
+        {
+          "path": "ui_tests/test_reported_tariffs.py",
+          "lines": 214,
+          "nonblank": 192
+        },
+        {
+          "path": "ui_tests/test_rollout_review.py",
+          "lines": 160,
+          "nonblank": 142
+        },
+        {
+          "path": "ui_tests/test_schedule_compact_presentation.py",
+          "lines": 215,
+          "nonblank": 196
+        },
+        {
+          "path": "ui_tests/test_schema_friendly_labels.py",
+          "lines": 258,
+          "nonblank": 243
+        },
+        {
+          "path": "ui_tests/test_secret_receipt_dialogs.py",
+          "lines": 42,
+          "nonblank": 36
+        },
+        {
+          "path": "ui_tests/test_shell_topbar_responsive.py",
+          "lines": 186,
+          "nonblank": 169
+        },
+        {
+          "path": "ui_tests/test_sidebar_acceptance_audit.py",
+          "lines": 369,
+          "nonblank": 328
+        },
+        {
+          "path": "ui_tests/test_sidebar_collapse_layout.py",
+          "lines": 342,
+          "nonblank": 315
+        },
+        {
           "path": "ui_tests/test_sidebar_contracts.py",
-          "lines": 54,
-          "nonblank": 45
+          "lines": 55,
+          "nonblank": 46
+        },
+        {
+          "path": "ui_tests/test_sidebar_device_data_network.py",
+          "lines": 222,
+          "nonblank": 197
+        },
+        {
+          "path": "ui_tests/test_site_sharing.py",
+          "lines": 158,
+          "nonblank": 142
+        },
+        {
+          "path": "ui_tests/test_station_backfill.py",
+          "lines": 383,
+          "nonblank": 346
+        },
+        {
+          "path": "ui_tests/test_station_history_picker.py",
+          "lines": 201,
+          "nonblank": 186
+        },
+        {
+          "path": "ui_tests/test_station_history_recovery.py",
+          "lines": 168,
+          "nonblank": 150
+        },
+        {
+          "path": "ui_tests/test_station_realtime_events.py",
+          "lines": 72,
+          "nonblank": 61
+        },
+        {
+          "path": "ui_tests/test_sve_connector_ui.py",
+          "lines": 319,
+          "nonblank": 296
+        },
+        {
+          "path": "ui_tests/test_sve_native_readings.py",
+          "lines": 94,
+          "nonblank": 84
+        },
+        {
+          "path": "ui_tests/test_synchronous_receipt_journal.py",
+          "lines": 45,
+          "nonblank": 42
+        },
+        {
+          "path": "ui_tests/test_system_mounted_refresh.py",
+          "lines": 533,
+          "nonblank": 480
+        },
+        {
+          "path": "ui_tests/test_system_workspace.py",
+          "lines": 119,
+          "nonblank": 105
+        },
+        {
+          "path": "ui_tests/test_topology_equipment_labels.py",
+          "lines": 285,
+          "nonblank": 259
+        },
+        {
+          "path": "ui_tests/test_topology_relationship_tree.py",
+          "lines": 379,
+          "nonblank": 345
+        },
+        {
+          "path": "ui_tests/test_topology_workspace_polish.py",
+          "lines": 106,
+          "nonblank": 92
+        },
+        {
+          "path": "ui_tests/test_trial_journal.py",
+          "lines": 68,
+          "nonblank": 63
         },
         {
           "path": "ui_tests/test_ui_completion_pass.py",
@@ -1813,18 +3333,38 @@
         },
         {
           "path": "ui_tests/test_ui_readiness.py",
-          "lines": 201,
-          "nonblank": 186
+          "lines": 237,
+          "nonblank": 220
         },
         {
           "path": "ui_tests/test_ui_refinement.py",
-          "lines": 194,
-          "nonblank": 175
+          "lines": 218,
+          "nonblank": 199
         },
         {
           "path": "ui_tests/test_ui_whole_workspace.py",
-          "lines": 175,
-          "nonblank": 156
+          "lines": 177,
+          "nonblank": 158
+        },
+        {
+          "path": "ui_tests/test_vendor_alarm_history.py",
+          "lines": 595,
+          "nonblank": 545
+        },
+        {
+          "path": "ui_tests/test_vendor_clock_status.py",
+          "lines": 41,
+          "nonblank": 38
+        },
+        {
+          "path": "ui_tests/test_vendor_control_history.py",
+          "lines": 233,
+          "nonblank": 208
+        },
+        {
+          "path": "ui_tests/test_vendor_energy_refresh.py",
+          "lines": 171,
+          "nonblank": 151
         },
         {
           "path": "ui_tests/test_vendor_form_labels.py",
@@ -1832,23 +3372,58 @@
           "nonblank": 49
         },
         {
-          "path": "ui_tests/test_vendor_station_report.py",
-          "lines": 62,
+          "path": "ui_tests/test_vendor_power_chart.py",
+          "lines": 232,
+          "nonblank": 217
+        },
+        {
+          "path": "ui_tests/test_vendor_report_center.py",
+          "lines": 876,
+          "nonblank": 803
+        },
+        {
+          "path": "ui_tests/test_vendor_report_export.py",
+          "lines": 129,
+          "nonblank": 115
+        },
+        {
+          "path": "ui_tests/test_vendor_request_diagnostics.py",
+          "lines": 63,
           "nonblank": 58
         },
         {
+          "path": "ui_tests/test_vendor_station_report.py",
+          "lines": 347,
+          "nonblank": 320
+        },
+        {
           "path": "ui_tests/test_visual_schedule_editor.py",
-          "lines": 164,
-          "nonblank": 147
+          "lines": 185,
+          "nonblank": 166
+        },
+        {
+          "path": "ui_tests/test_warranty_inspection.py",
+          "lines": 146,
+          "nonblank": 130
+        },
+        {
+          "path": "ui_tests/test_workspace_upgrade.py",
+          "lines": 483,
+          "nonblank": 441
+        },
+        {
+          "path": "ui_tests/test_workspace_visual_format.py",
+          "lines": 408,
+          "nonblank": 368
         }
       ]
     },
     {
       "key": "scripts",
       "label": "Scripts tự viết",
-      "files": 4,
-      "lines": 624,
-      "nonblank": 570,
+      "files": 5,
+      "lines": 693,
+      "nonblank": 631,
       "entries": [
         {
           "path": "scripts/check-ui.cjs",
@@ -1862,13 +3437,18 @@
         },
         {
           "path": "scripts/measure_code.py",
-          "lines": 151,
-          "nonblank": 137
+          "lines": 152,
+          "nonblank": 138
         },
         {
           "path": "scripts/reconcile_legacy.py",
-          "lines": 80,
-          "nonblank": 68
+          "lines": 81,
+          "nonblank": 69
+        },
+        {
+          "path": "scripts/verify_observation_archive.py",
+          "lines": 67,
+          "nonblank": 59
         }
       ]
     }

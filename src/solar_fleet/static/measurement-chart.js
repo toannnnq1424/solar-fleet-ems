@@ -19,8 +19,8 @@ export function multiMeasurementChart(channels) {
   for(let i=0;i<tickCount;i++){
     const ts=minX+(maxX-minX)*i/4,instant=new Date(ts),xx=x(ts);
     const tick=node('text',{x:xx,y:302,'text-anchor':i===0?'start':i===4?'end':'middle',class:'measurement-time-tick'});
-    tick.append(node('tspan',{x:xx},instant.toLocaleTimeString(l('vi-VN','en-GB'),{hour:'2-digit',minute:'2-digit',hour12:false})),
-      node('tspan',{x:xx,dy:17},instant.toLocaleDateString(l('vi-VN','en-GB'),{day:'2-digit',month:'2-digit'})),
+    tick.append(node('tspan',{x:xx},instant.toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',hour12:false})),
+      node('tspan',{x:xx,dy:17},instant.toLocaleDateString(undefined,{day:'2-digit',month:'2-digit'})),
       node('title',{},date(instant.toISOString())));svg.append(tick);
   }
   for(const c of series){
@@ -55,7 +55,7 @@ export function measurementChart(samples, label, unit, options = {}) {
   const x=v=>left+(v-minX)/Math.max(1,maxX-minX)*(right-left),y=v=>bottom-(v-minY)/(maxY-minY)*(bottom-top);
   for(let i=0;i<=4;i++){const v=minY+(maxY-minY)*i/4;svg.append(node('line',{x1:left,x2:right,y1:y(v),y2:y(v),class:'chart-grid'}),node('text',{x:left-7,y:y(v)+4,'text-anchor':'end'},number(v)));}
   points.forEach((s,i)=>{const dot=node('circle',{cx:x(xs[i]),cy:y(ys[i]),r:3,class:'chart-point'+(s.comparison?' comparison-point':'')+(s.quality==='UNVERIFIED'?' unverified-point':'')});dot.append(node('title',{},`${date(s.source_timestamp)} · ${number(s.value)} ${unit} · ${s.metric||label} · ${s.binding_id||'—'} · ${s.quality||'—'}`));svg.append(dot);});
-  const stamp=value=>options.compact?new Date(value).toLocaleTimeString(l('vi-VN','en-GB'),{hour:'2-digit',minute:'2-digit',hour12:false}):date(new Date(value).toISOString());
+  const stamp=value=>options.compact?new Date(value).toLocaleTimeString(undefined,{hour:'2-digit',minute:'2-digit',hour12:false}):date(new Date(value).toISOString());
   svg.append(node('text',{x:left,y:25},`${label} (${unit})`),node('text',{x:left,y:height-15},stamp(minX)),node('text',{x:right,y:height-15,'text-anchor':'end'},stamp(maxX)));
   return svg;
 }

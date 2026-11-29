@@ -15,6 +15,7 @@ export function deviceHistoryPanel(ui,samples,options={}) {
     groups.get(key).push(sample);
   }
   const channels=[...groups.values()].map(ss=>ss.sort((a,b)=>Date.parse(a.source_timestamp)-Date.parse(b.source_timestamp)));
+  const untimed = samples.filter(s => !Number.isFinite(Date.parse(s.source_timestamp))).length;
   const eligible=s=>{
     const stamp=Date.parse(s.source_timestamp),now=Date.now();
     return stamp<=now+5000&&(period.value==='all'||stamp>=now-Number(period.value)*3600000)&&(s.quality==='GOOD'||quality.value==='native');
@@ -23,6 +24,7 @@ export function deviceHistoryPanel(ui,samples,options={}) {
   const name=s=>t(s.metric)+' · '+s.unit+' · '+t(s.source||'UNKNOWN')+(multipleDevices?' · '+(s.device_id||'—'):'');
   const picker=select([['',l('Chọn thông số đã ghi nhận','Choose a recorded metric')],...channels.map((ss,i)=>[String(i),name(ss[0])+(ss[0].binding_id?' · '+ss[0].binding_id:'')])],channels.length?'0':'');
   const compare=select([['',l('Không so sánh','No comparison')]],'');
+  picker.disabled = !channels.length;
   const summary=div('observation-summary'),legend=div('observation-legend'),status=p('','field-help');status.setAttribute('role','status');
   const plot=div('measurement-plot-scroll'),details=e('details','','measurement-table');
   const draw=()=>{
@@ -43,6 +45,19 @@ export function deviceHistoryPanel(ui,samples,options={}) {
   const panels=observationPanels(ui,channels,eligible,()=>quality.value==='native');
   const mini=panels.root;
   quality.onchange=period.onchange=()=>{draw();panels.update();};
-  return div('stack device-history',card(l('Xu hướng thông số','Measurement trends'),
+  const availability = div('history-availability',
+    e('span', l('LỊCH SỬ ĐO', 'MEASUREMENT HISTORY'), 'eyebrow'),
+    e('h3', l('Chưa có chuỗi số đo đủ thời gian', 'No timestamped measurement series yet')),
+    p(untimed ? l('Đã nhận ', 'Received ') + untimed + l(' bản ghi nhưng chưa có thời điểm đo hợp lệ. Vì vậy chưa thể dựng biểu đồ theo giờ.',
+      ' records without a valid measurement time. An hourly chart cannot be drawn from them.') :
+      l('Lần tải lịch sử này không có kênh số đo hợp lệ để vẽ. Đây không phải kết luận thiết bị mất kết nối.',
+        'This history response has no eligible measurement channels to plot. This does not establish an offline state.')),
+    p(l('Bạn vẫn có thể xem công suất do hãng báo cáo và bảng thông số gốc phía trên. SolarOne không dùng giờ nhận dữ liệu thay cho giờ đo.',
+      'Vendor-reported power and native parameters remain available above. SolarOne does not substitute receipt time for measurement time.'), 'field-help'));
+  availability.hidden = !!channels.length;
+  const root = div('stack device-history',card(l('Xu hướng thông số','Measurement trends'), availability,
     p(l('Dữ liệu lưu cục bộ đã tải. Chỉ so sánh cùng đơn vị, giữ riêng nguồn; không cộng gộp hoặc điền điểm thiếu. Chưa có mapping thì không tự gán pha hay MPPT.','Loaded local observations. Compare only same-unit channels, keeping sources separate; no aggregation or gap filling. Phase and MPPT labels require an established mapping.'),'field-help'),div('observation-controls',field(l('Khoảng thời gian','Time range'),period),field(l('Chất lượng dữ liệu','Data quality'),quality),field(l('Thông số theo dõi','Observed metric'),picker),field(l('So sánh cùng đơn vị','Compare same-unit channel'),compare)),status,summary,legend,plot,details),mini);
+  root.classList.toggle('history-unavailable', !channels.length);
+  root.firstElementChild.classList.toggle('history-unavailable', !channels.length);
+  return root;
 }

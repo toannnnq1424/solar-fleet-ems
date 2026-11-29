@@ -2,6 +2,13 @@ import { l, number } from './i18n.js';
 import { inspectDailyChart } from './chart-inspector.js';
 import { icon } from './icons.js';
 
+// Small branch powers need enough decimals to distinguish neighbouring ports.
+// Formatting never changes the stored reading, its sign, unit or freshness.
+export function powerQuantity(value) {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? number(value, Math.abs(value) > 0 && Math.abs(value) < 1 ? 5 : 2) + ' kW' : '—';
+}
+
 // Presentation only. Values must come from callers; absence never becomes zero.
 export function metricTiles(ui, items, extraClass = '') {
   return ui.div('metric-tiles ' + extraClass, ...items.map(([glyph,label,value,unit = '',tone = 'blue',hint = '']) =>

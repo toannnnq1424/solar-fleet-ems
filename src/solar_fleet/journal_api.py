@@ -26,8 +26,15 @@ from datetime import datetime, timezone
 
 from fastapi import Depends, HTTPException, Query, Response
 
+from .commissioning_evidence import export_trial_evidence, trial_evidence
+from .control import fingerprint
+from .control_receipts import plan_delivery_summary
+from .domain import CommandPurpose, SafetyError
+from .security import redact
+
 
 def csv_safe(value):
+    value = redact(value)
     if isinstance(value, str) and value.lstrip().startswith(("=", "+", "-", "@")):
         return "'" + value
     return value
@@ -52,6 +59,34 @@ INTENT_LABELS = {
 }
 
 
+def journal_text(value: object) -> str:
+    """Search/display only redacted text, never stringify arbitrary payloads."""
+    return redact(value) if isinstance(value, str) else ""
+
+
+def command_notes(command: dict) -> str:
+    notes = journal_text(command.get("notes")).strip()
+    if notes:
+        return notes
+    status = command.get("status")
+    error = command.get("error")
+    if status == "CANCELLED":
+        if error in ("command_cancelled_before_dispatch", "controller_stopped"):
+            return "Đã hủy lệnh trước khi gửi tới thiết bị."
+        return "Lệnh đã hủy; chưa xác minh trạng thái thiết bị."
+    if status == "FAILED" and error == "command_not_dispatched":
+        return "Lệnh chưa được gửi tới thiết bị."
+    if status == "TIMEOUT":
+        return "Đã hết thời gian chờ; chưa rõ kết quả trên thiết bị. Cần đối soát trước khi gửi lại lệnh."
+    if status == "VERIFIED":
+        return "Giá trị trên thiết bị đã được đọc lại và xác minh."
+    if status in ("ACCEPTED", "WAITING_DEVICE", "NEED_READBACK", "VERIFYING"):
+        return "Cần đọc lại giá trị từ thiết bị để xác minh kết quả."
+    if status in ("FAILED", "REJECTED", "ERROR"):
+        return "Lệnh không hoàn tất; chưa xác minh kết quả trên thiết bị."
+    return "Lệnh chưa được xác minh trên thiết bị."
+
+
 def install_journal_api(app, controller, user_dep, admin_dep):
     store = controller.store
 
@@ -72,16 +107,75 @@ def install_journal_api(app, controller, user_dep, admin_dep):
         try:
             p = store.plan(plan_id)
             if p:
-                return p.model_dump()
+                return redact(p.model_dump())
         except Exception:
             pass
         try:
             row = store.db.execute("SELECT body FROM plans WHERE id=?", (plan_id,)).fetchone()
             if row:
-                return json.loads(row[0])
+                return redact(json.loads(row[0]))
         except Exception:
             pass
         return None
+
+    def trial_context(command):
+        # Legacy display fallback cannot create trial evidence. Only the strict
+        # persisted plan identifies an explicit commissioning purpose.
+        try:
+            plan = store.plan(command.get("plan_id"))
+        except (ValueError, TypeError):
+            return None
+        phases = {CommandPurpose.COMMISSIONING_FORWARD: "forward",
+                  CommandPurpose.COMMISSIONING_RESTORE: "restore"}
+        if plan is None or plan.purpose not in phases or not plan.trial_id:
+            return None
+        phase = phases[plan.purpose]
+        try:
+            row = store.get("control_trial", plan.trial_id)
+            grant = row["grant"]
+            if (plan.id != command["id"] or plan.id != command["plan_id"]
+                    or plan.digest != fingerprint(plan) or row[phase] != plan.id
+                    or grant["id"] != plan.trial_id
+                    or plan.site_id != command["site_id"] or plan.site_id != grant["site_id"]
+                    or plan.device_id != command["device_id"] or plan.device_id != grant["device_id"]
+                    or plan.operator_id != command["operator_id"]
+                    or plan.operator_id != grant["operator"]["id"]):
+                return None
+        except (KeyError, ValueError, TypeError, AttributeError):
+            return None
+        return plan, phase
+
+    def filtered_commands(who, site_id=None, device_id=None, status=None,
+                          operator_id=None, source=None, command_type=None, q=None):
+        """One scope/filter contract for the on-screen list and CSV download."""
+        scoped_ids = {s["id"] for s in resolve_scoped_sites(who, site_id)}
+        site_map = {s["id"]: s.get("name", s["id"]) for s in store.list("site")}
+        device_map = {d["id"]: d for d in store.list("device")}
+        rows = [c for c in store.commands() if c.get("site_id") in scoped_ids]
+        for key, selected in (("device_id", device_id), ("status", status),
+                              ("operator_id", operator_id), ("source", source)):
+            if selected and selected != "ALL":
+                rows = [c for c in rows if c.get(key) == selected]
+        if command_type and command_type != "ALL":
+            rows = [c for c in rows if (safe_get_plan(c.get("plan_id")) or {}).get("intent") == command_type]
+        if q:
+            query = q.lower().strip()
+
+            def matches(command):
+                device = device_map.get(command.get("device_id", ""), {})
+                metadata = device.get("metadata")
+                metadata = metadata if isinstance(metadata, dict) else {}
+                plan = safe_get_plan(command.get("plan_id")) or {}
+                intent = journal_text(plan.get("intent")) or journal_text(command.get("intent"))
+                labels = INTENT_LABELS.get(intent, (intent, intent))
+                values = [device.get("name"), device.get("vendor_id"), device.get("serial"),
+                          metadata.get("serial"), site_map.get(command.get("site_id")),
+                          command.get("id"), command.get("operator_id"), intent, *labels,
+                          command_notes(command)]
+                return any(query in journal_text(value).lower() for value in values)
+
+            rows = [c for c in rows if matches(c)]
+        return rows
 
     @app.get("/api/journal/summary")
     async def journal_summary(site_id: str | None = None, who=Depends(user_dep)):
@@ -146,52 +240,9 @@ def install_journal_api(app, controller, user_dep, admin_dep):
         limit: int = Query(10, ge=1, le=100),
         who=Depends(user_dep),
     ):
-        scoped_sites = resolve_scoped_sites(who, site_id)
-        scoped_site_ids = {s["id"] for s in scoped_sites}
         site_map = {s["id"]: s.get("name", s["id"]) for s in store.list("site")}
         device_map = {d["id"]: d for d in store.list("device")}
-
-        all_cmds = store.commands()
-        filtered = [c for c in all_cmds if c.get("site_id") in scoped_site_ids]
-
-        if device_id:
-            filtered = [c for c in filtered if c.get("device_id") == device_id]
-        if status and status != "ALL":
-            filtered = [c for c in filtered if c.get("status") == status]
-        if operator_id and operator_id != "ALL":
-            filtered = [c for c in filtered if c.get("operator_id") == operator_id]
-
-        if source and source != "ALL":
-            filtered = [c for c in filtered if c.get("source") == source]
-        if command_type and command_type != "ALL":
-            filtered = [
-                c for c in filtered if (safe_get_plan(c.get("plan_id")) or {}).get("intent") == command_type
-            ]
-        if q:
-            query = q.lower().strip()
-
-            def matches(c):
-                d_info = device_map.get(c.get("device_id", ""), {})
-                d_name = d_info.get("name", "").lower()
-                s_name = site_map.get(c.get("site_id", ""), "").lower()
-                c_id = str(c.get("id", "")).lower()
-                op = str(c.get("operator_id", "")).lower()
-                p = safe_get_plan(c.get("plan_id"))
-                intent = (p.get("intent") if p else None) or c.get("intent", "")
-                labels = INTENT_LABELS.get(intent, (intent, intent))
-                cmd_vi = labels[0].lower()
-                cmd_en = labels[1].lower()
-                return (
-                    query in d_name
-                    or query in s_name
-                    or query in c_id
-                    or query in op
-                    or query in intent.lower()
-                    or query in cmd_vi
-                    or query in cmd_en
-                )
-
-            filtered = [c for c in filtered if matches(c)]
+        filtered = filtered_commands(who, site_id, device_id, status, operator_id, source, command_type, q)
 
         total_items = len(filtered)
         start_idx = (page - 1) * limit
@@ -202,8 +253,8 @@ def install_journal_api(app, controller, user_dep, admin_dep):
         for c in page_items:
             dev = device_map.get(c.get("device_id", ""), {})
             plan = safe_get_plan(c.get("plan_id"))
-            intent = (plan.get("intent") if plan else None) or c.get("intent", "SET_PARAMETER")
-            labels = INTENT_LABELS.get(intent, (intent, intent))
+            intent = journal_text(plan.get("intent") if plan else None) or journal_text(c.get("intent")) or "SET_PARAMETER"
+            labels = INTENT_LABELS.get(intent, ("Điều khiển thiết bị", "Device command"))
 
             old_val = "—"
             new_val = "—"
@@ -229,6 +280,10 @@ def install_journal_api(app, controller, user_dep, admin_dep):
                 v_badge = "Không xác minh"
                 v_level = "bad"
                 st_label = "Thất bại"
+            elif st == "CANCELLED":
+                v_badge = "Đã hủy"
+                v_level = "muted"
+                st_label = "Đã hủy"
             else:
                 v_badge = "Chờ đọc lại"
                 v_level = "muted"
@@ -244,6 +299,7 @@ def install_journal_api(app, controller, user_dep, admin_dep):
                     "vendor": dev.get("identity", {}).get("vendor") or dev.get("vendor") or "UNKNOWN",
                     "intent": intent,
                     "command_name": labels[0],
+                    "command_name_en": labels[1],
                     "old_value": old_val,
                     "new_value": new_val,
                     "source": c.get("source") or "UNKNOWN",
@@ -252,12 +308,7 @@ def install_journal_api(app, controller, user_dep, admin_dep):
                     "verification_status": v_badge,
                     "verification_level": v_level,
                     "operator_id": c.get("operator_id") or "UNKNOWN",
-                    "notes": c.get("notes")
-                    or (
-                        "Thao tác điều khiển từ xa qua giao diện web"
-                        if st_label == "Thành công"
-                        else "Cần đọc lại giá trị thanh ghi"
-                    ),
+                    "notes": command_notes(c),
                     "created_at": c.get("created_at"),
                     "updated_at": c.get("updated_at") or None,
                     "duration_seconds": c.get("duration_seconds") or None,
@@ -269,7 +320,7 @@ def install_journal_api(app, controller, user_dep, admin_dep):
             "total_pages": max(1, math.ceil(total_items / limit)),
             "current_page": page,
             "limit": limit,
-            "items": enriched,
+            "items": redact(enriched),
         }
 
     @app.get("/api/journal/commands/{id}")
@@ -295,21 +346,56 @@ def install_journal_api(app, controller, user_dep, admin_dep):
             }
             for i, r in enumerate(events)
         ]
-        return {
+        intent = journal_text(plan.get("intent")) or journal_text(cmd.get("intent"))
+        labels = INTENT_LABELS.get(intent, ("Điều khiển thiết bị", "Device command"))
+        delivery = plan_delivery_summary(store, cmd.get("plan_id"))
+        trial = None
+        context = trial_context(cmd)
+        if context:
+            trial_plan, phase = context
+            try:
+                trial = {"phase": phase, **trial_evidence(store, trial_plan.trial_id,
+                    device_id=cmd["device_id"], site_id=cmd["site_id"])}
+            except SafetyError:
+                trial = {"phase": phase, "status": "UNKNOWN", "restoration_proven": False}
+        return redact({
             "command": {
                 **cmd,
-                "intent": plan.get("intent"),
+                "intent": intent,
+                "notes": command_notes(cmd),
                 "parameters": plan.get("parameters", {}),
                 "device_name": dev.get("name") or dev.get("vendor_id"),
                 "vendor": dev.get("identity", {}).get("vendor"),
                 "serial": dev.get("vendor_id"),
                 "site_name": (store.get("site", cmd["site_id"]) or {}).get("name"),
-                "command_name": plan.get("intent"),
+                "command_name": labels[0],
+                "command_name_en": labels[1],
                 "duration_seconds": None,
             },
             "events": events,
             "stages": stages,
-        }
+            **({"delivery": delivery} if delivery is not None else {}),
+            **({"trial": trial} if trial is not None else {}),
+        })
+
+    @app.get("/api/journal/commands/{id}/trial-evidence")
+    async def get_trial_evidence_export(id: str, who=Depends(user_dep)):
+        command = store.command(id)
+        if command is None:
+            raise HTTPException(404, "command_not_found")
+        if not who.can_access(command["site_id"]):
+            raise HTTPException(403, "site_access_denied")
+        context = trial_context(command)
+        if context is None:
+            raise HTTPException(404, "trial_evidence_unavailable")
+        plan, _ = context
+        result = export_trial_evidence(store, plan.trial_id,
+            device_id=command["device_id"], site_id=command["site_id"])
+        # Explicit download only: no background full-chain scan, native payload,
+        # private recipient, automatic acceptance or restored runtime authority.
+        return Response(json.dumps(result, ensure_ascii=False, allow_nan=False),
+            media_type="application/json", headers={"Cache-Control": "no-store",
+                "Content-Disposition": 'attachment; filename="commissioning-evidence.json"'})
 
     @app.get("/api/journal/realtime/{device_id}")
     async def get_device_realtime_monitoring(device_id: str, who=Depends(user_dep)):
@@ -343,7 +429,7 @@ def install_journal_api(app, controller, user_dep, admin_dep):
                 "load_power_kw": kw("load_w"),
                 "temp_c": profile["temp_c"],
             },
-            "energy_flow": views.flow(dev.site_id, dev.id),
+            "energy_flow": views.device_monitoring_flow(dev),
             "curves": {"power_24h": [], "ac_phases": [], "dc_strings": [], "battery": [], "latency": []},
             "parameters": [
                 {
@@ -414,15 +500,18 @@ def install_journal_api(app, controller, user_dep, admin_dep):
     @app.get("/api/journal/export")
     async def export_journal_csv(
         site_id: str | None = None,
+        device_id: str | None = None,
+        status: str | None = None,
+        operator_id: str | None = None,
+        source: str | None = None,
+        command_type: str | None = None,
+        q: str | None = None,
         who=Depends(user_dep),
     ):
-        scoped_sites = resolve_scoped_sites(who, site_id)
-        scoped_site_ids = {s["id"] for s in scoped_sites}
         site_map = {s["id"]: s.get("name", s["id"]) for s in store.list("site")}
         device_map = {d["id"]: d for d in store.list("device")}
 
-        all_cmds = store.commands()
-        filtered = [c for c in all_cmds if c.get("site_id") in scoped_site_ids]
+        filtered = filtered_commands(who, site_id, device_id, status, operator_id, source, command_type, q)
 
         output = io.StringIO()
         writer = csv.writer(output)
@@ -444,7 +533,7 @@ def install_journal_api(app, controller, user_dep, admin_dep):
         for c in filtered:
             dev = device_map.get(c.get("device_id", ""), {})
             plan = safe_get_plan(c.get("plan_id"))
-            intent = (plan.get("intent") if plan else None) or c.get("intent", "SET_PARAMETER")
+            intent = journal_text(plan.get("intent") if plan else None) or journal_text(c.get("intent")) or "SET_PARAMETER"
             labels = INTENT_LABELS.get(intent, (intent, intent))
 
             writer.writerow(

@@ -76,6 +76,22 @@ def insert_test_command(
     )
 
 
+@pytest.mark.parametrize("receipt_row", [None, {"receipts": "SIMULATOR-PRIVATE-RECEIPT"}])
+def test_legacy_journal_plan_never_promoted_to_protocol_evidence(journal_app, receipt_row):
+    client, _, store = journal_app
+    insert_test_command(store, id="sim-legacy", plan_id="plan-sim-legacy",
+                        site_id="site-deye", device_id="dev-deye-1", status="TIMEOUT")
+    if receipt_row is not None:
+        store.put("command_protocol_receipts", "plan-sim-legacy", receipt_row)
+    before = store.db.execute("SELECT body FROM plans WHERE id=?", ("plan-sim-legacy",)).fetchone()[0]
+    response = client.get("/api/journal/commands/sim-legacy", headers=auth_headers(client, "viewer"))
+    assert response.status_code == 200
+    assert "delivery" not in response.json()
+    assert response.json()["command"]["status"] == "TIMEOUT"
+    assert "SIMULATOR-PRIVATE-RECEIPT" not in response.text
+    assert before == store.db.execute("SELECT body FROM plans WHERE id=?", ("plan-sim-legacy",)).fetchone()[0]
+
+
 @pytest.fixture
 def journal_app(store):
     for uid, role, sites in [
@@ -175,6 +191,42 @@ def auth_headers(client, username="admin"):
     assert res.status_code == 200
     csrf = res.json()["csrf"]
     return {"Origin": ORIGIN, "X-CSRF-Token": csrf, "Content-Type": "application/json"}
+
+
+def test_command_privacy_and_filtered_export_keep_role_scope(journal_app):
+    import csv
+    import io
+
+    client, _, store = journal_app
+    for id, status, site, dev in [
+        ('sim-verified', 'VERIFIED', 'site-deye', 'dev-deye-1'),
+        ('sim-pending', 'ACCEPTED', 'site-deye', 'dev-deye-1'),
+        ('sim-other', 'VERIFIED', 'site-solis', 'dev-solis-1'),
+    ]:
+        insert_test_command(store, id=id, plan_id='plan-' + id, site_id=site, device_id=dev,
+                            status=status, parameters={'api_key': 'SIM-PLAN-CANARY'},
+                            error='Bearer SIM-ERROR-CANARY',
+                            readback={'api-key': 'SIM-READBACK-CANARY', 'power': 0})
+    before = store.command('sim-verified')
+    plan_before = store.db.execute('SELECT body FROM plans WHERE id=?', ('plan-sim-verified',)).fetchone()[0]
+    headers = auth_headers(client, 'viewer')
+    for path in ('/api/commands', '/api/journal/commands', '/api/journal/commands/sim-verified'):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 200
+        for secret in ('SIM-PLAN-CANARY', 'SIM-ERROR-CANARY', 'SIM-READBACK-CANARY'):
+            assert secret not in response.text
+    assert store.command('sim-verified') == before
+    assert store.db.execute('SELECT body FROM plans WHERE id=?', ('plan-sim-verified',)).fetchone()[0] == plan_before
+    for query in ('status=VERIFIED', 'device_id=dev-deye-1&status=ACCEPTED', 'q=sim-verified',
+                  'q=Reboot', 'device_id=dev-solis-1', 'command_type=SET_WORK_MODE&operator_id=admin'):
+        listed = client.get('/api/journal/commands?' + query, headers=headers).json()['items']
+        exported = client.get('/api/journal/export?' + query, headers=headers)
+        assert exported.status_code == 200
+        rows = list(csv.reader(io.StringIO(exported.text)))
+        assert {row[0] for row in rows[1:]} == {row['id'] for row in listed}
+        assert 'sim-other' not in exported.text
+    assert client.get('/api/journal/export?site_id=site-solis', headers=headers).status_code == 403
+    assert client.get('/api/journal/commands/sim-other', headers=headers).status_code == 403
 
 
 def test_journal_summary_empty_and_populated(journal_app):

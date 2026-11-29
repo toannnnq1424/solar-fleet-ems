@@ -2,8 +2,40 @@
 
 PROVIDERS = [
     {
+        "id": "SVE",
+        "alarm_history_mode": "transitions",
+        "native_current_alarms": True,
+        "native_operation_report": True,
+        "operation_report_intervals": [5],
+        "implemented": True,
+        "regions": ["vn"],
+        "region_names": {"vn": "SVE Monitoring"},
+        "fields": ["account", "password"],
+        "account_identity_field": "account",
+        "secret_fields": ["password"],
+        "minimum_poll_seconds": 300,
+        "station_power_reads_per_poll": 2,
+        "station_power_requires_inverters": True,
+        "identity": False,
+        "discovery": "plants_devices",
+        "read": "native_points",
+        "write": "not_supported",
+        "setup_help": {
+            "vi": "Dùng tài khoản SVE Monitoring của bạn. Nhà máy và biến tần được đồng bộ theo quyền tài khoản. Dữ liệu cập nhật trong màn hình; chu kỳ đọc tối thiểu 5 phút. Điều khiển thiết bị chưa được nghiệm thu.",
+            "en": "Use your SVE Monitoring account. Plants and inverters synchronize within its access scope. Readings update in place with a minimum five-minute collection interval. Equipment control has not been accepted.",
+        },
+        "evidence": ["SVE_MONITORING_UI_20261111", "SVE_MONITORING_PUBLIC_CLIENT_20261111"],
+        "url": "https://monitoring.sve.vn/dist/",
+    },
+    {
         "id": "Deye",
         "implemented": True,
+        "native_operation_report": True,
+        "operation_report_intervals": [5],
+        # Station summary reads are bounded separately from the inverter batch.
+        "station_reports_per_poll": 3,
+        "station_power_reads_per_poll": 12,
+        "station_report_reuses_power": True,
         "regions": ["eu", "am", "india"],
         "fields": ["app_id", "app_secret", "identity_value", "password"],
         "identity": True,
@@ -39,6 +71,10 @@ PROVIDERS = [
     },
     {
         "id": "GoodWe",
+        "station_power_reads_per_poll": 4,
+        "station_power_requires_inverters": True,
+        "station_report_reuses_power": True,
+        "operation_report_intervals": [1, 5, 10, 30, 60],
         "account_identity_field": "account",
         "minimum_poll_seconds": 300,
         # Scoped community-tested SEMS+ cadence, not an official quota/SLA.

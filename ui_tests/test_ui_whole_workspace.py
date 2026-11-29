@@ -62,7 +62,7 @@ def test_realtime_keeps_reference_layout_without_equipment_or_samples(browser_pa
     page, origin = browser_page
     login(page, origin, 'ui-admin')
     page.goto(origin + '/#operations/main/journal')
-    page.get_by_role('button', name='Realtime Monitoring', exact=True).click()
+    page.get_by_role('button', name='Equipment', exact=True).click()
     expect(page.locator('.monitor-reference-layout > .card')).to_have_count(3)
     expect(page.locator('.monitor-kpis .metric-tile')).to_have_count(6)
     expect(page.locator('.monitor-reference-layout > .device-mini-charts .card')).to_have_count(4)
@@ -153,7 +153,7 @@ def test_empty_installation_keeps_all_workspaces_without_invented_records(browse
         expect(page.locator('#content')).not_to_contain_text('[object Object]')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), route
     page.goto(origin + '/#operations/main/journal')
-    page.get_by_role('button', name='Realtime Monitoring', exact=True).click()
+    page.get_by_role('button', name='Equipment', exact=True).click()
     expect(page.locator('.monitor-kpis .metric-tile')).to_have_count(6)
     expect(page.locator('.monitor-reference-layout > .device-mini-charts .card')).to_have_count(4)
     expect(page.locator('.device-history circle')).to_have_count(0)
@@ -168,7 +168,9 @@ def test_map_read_failure_offers_retry_without_fabricated_locations(browser_page
     page.route('**/api/fleet/map-data', lambda route: route.fulfill(status=503, json={'detail': 'TEST read unavailable'}))
     page.goto(origin + '/#plants/map')
     expect(page.locator('.geo-marker')).to_have_count(0)
-    expect(page.locator('#content')).to_contain_text('TEST read unavailable')
+    expect(page.locator('#content')).to_contain_text('Could not complete the action')
+    expect(page.locator('#content')).not_to_contain_text('TEST read unavailable')
+    expect(page.get_by_role('button', name='Try again', exact=True)).to_be_enabled()
     page.unroute('**/api/fleet/map-data')
     page.get_by_role('button', name='Try again', exact=True).click()
     expect(page.locator('.geographic-map')).to_be_visible()

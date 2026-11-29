@@ -11,7 +11,7 @@ export function ruleActionFields(ui, capability, initial) {
   const controls=keys.map(key=>{
     const c=constraints[key];
     const schema=c.json_schema || (c.enum ? {enum:c.enum} : {type:'number',minimum:c.min,maximum:c.max,multipleOf:c.step});
-    const control=schemaControl(schema,ui,0,{blank:true,initial:initial?.[key]});
+    const control=schemaControl(schema,ui,0,{blank:true,initial:initial?.[key],stepBase:c.json_schema?0:c.min??0});
     const title=key==='value'?l('Giá trị đề xuất','Proposed value'):t(key);
     return {key,...control,label:schema.title||title,unit:c.unit};
   });

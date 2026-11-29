@@ -4,6 +4,10 @@ Kiểm tra ngày 04/10/2026. [Checklist và mẫu thư](vendor-api-access-guide-
 
 **Cập nhật 07/10/2026:** người dùng đã đăng nhập được portal SEMS+, đã kiểm tra chỉ đọc inventory và dữ liệu hiển thị. [Baseline QA](evidence/goodwe-portal-qa-2026-10-07.md). Ảnh logo ban đầu không đủ nhận diện ứng dụng, nhưng phiên portal hiện tại đã xác định là SEMS+. Không cần gửi mật khẩu trong chat.
 
+## Cập nhật 11/11/2026
+
+GoodWe SEMS+ HK đã được kiểm đọc trên tài khoản thật. SolarOne có báo cáo hoạt động 1/5/10/30/60 phút cho hai biến tần, danh mục, cấu hình hãng báo cáo và lịch sử báo động. Luồng gửi lệnh, xác nhận áp dụng và khôi phục trên thiết bị thật vẫn chưa nghiệm thu. Hướng dẫn thao tác, trạng thái và yêu cầu quyền điều khiển hiện hành ở [tài liệu sử dụng và xin quyền hãng](vendor-api-access-guide-vi.md). Các ghi chép ngày 04/10 và 07/10 phía dưới là lịch sử triển khai.
+
 ## Phát hiện cần lưu ý
 
 Trang [SEMS Portal](https://eu.semsportal.com/home/login) công bố thông báo ngừng dịch vụ/chuyển sang SEMS+. Điều này là lý do phải kiểm tra lại connector cũ; không phải phép thử chứng minh mọi API cũ ở mọi vùng đã bị tắt. Không tự chuyển hostname rồi cho rằng giao thức đăng nhập tương thích.

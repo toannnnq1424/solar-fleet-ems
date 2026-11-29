@@ -27,9 +27,17 @@ def test_scoped_refresh_account_label_cadence_and_no_quota_bypass(local, monkeyp
     ctl.last_poll = 0
     assert client.post('/api/readings/refresh', json=payload, headers=headers).json()['state'] == 'WAITING'
     assert len(calls) == before
+    ctl.store.put('integration', 'unrelated', {
+        'id': 'unrelated', 'vendor': 'SVE', 'enabled': True, 'region': 'vn', 'name': 'Other account',
+    })
     state = ctl.store.get('integration_state', integration_id)
     ctl.store.put('integration_state', integration_id, {**state, 'last_attempt': (utcnow() - timedelta(seconds=61)).isoformat()})
-    assert client.post('/api/readings/refresh', json=payload, headers=headers).json()['state'] == 'UPDATED'
+    account_scope = {'integration_id': integration_id}
+    assert client.post('/api/readings/refresh', json={'integration_id': 'missing'}, headers=headers).json()['state'] == 'NO_SOURCE'
+    invalid = client.post('/api/readings/refresh', json=account_scope | payload, headers=headers)
+    assert invalid.status_code == 422 and invalid.json()['detail'] == 'invalid_refresh_scope'
+    assert client.post('/api/readings/refresh', json=account_scope, headers=headers).json()['state'] == 'UPDATED'
+    assert ctl.store.get('integration_state', 'unrelated') is None
     assert len(calls) > before
     assert client.post('/api/readings/refresh', json={'site_id': 'outside'}, headers=headers).status_code == 404
     assert client.post('/api/readings/refresh', json={**payload, 'site_id': 'outside'}, headers=headers).status_code == 422

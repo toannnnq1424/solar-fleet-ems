@@ -25,8 +25,10 @@ def invalidation(store, kind, id, body):
     # An event contains no native values, credentials, record notes or user identities.
     topics = {
         "device": "devices",
+        "device_information": "devices",
         "latest": "telemetry",
         "station_report": "telemetry",
+        "station_power": "telemetry",
         "agent_latest": "telemetry",
         "site": "plants",
         "site_profile": "plants",
@@ -36,6 +38,7 @@ def invalidation(store, kind, id, body):
         "rule": "rules",
         "mapping_draft": "mappings",
         "collection_policy": "collection",
+        "integration_state": "collection",
         "agent": "connections",
         "handover": "commissioning",
         "native_alarm": "alarms",
@@ -53,13 +56,22 @@ def invalidation(store, kind, id, body):
     if kind == "latest" and not site_id:
         device = store.get("device", id)
         site_id = device["site_id"] if device else None
-    if not site_id:
+    site_ids = [site_id] if site_id else []
+    if kind == "integration_state":
+        config = store.get("integration", id)
+        if not config:
+            return
+        site_ids = [site["id"] for site in store.list("site")
+                    if site.get("integration_id") == id and site.get("vendor") == config.get("vendor")
+                    and site.get("source") == "VENDOR_CLOUD"]
+    if not site_ids:
         return
     from .domain import utcnow
 
-    store.db.execute(
+    stamp = utcnow().isoformat()
+    store.db.executemany(
         "INSERT INTO ui_events(site_id,topic,created_at) VALUES(?,?,?)",
-        (site_id, topic, utcnow().isoformat()),
+        [(site_id, topic, stamp) for site_id in site_ids],
     )
     watermark = store.db.execute("SELECT MAX(seq) FROM ui_events").fetchone()[0]
     store.db.execute("DELETE FROM ui_events WHERE seq<=?", (watermark - MAX_EVENTS,))

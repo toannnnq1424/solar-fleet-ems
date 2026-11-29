@@ -10,11 +10,18 @@ from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Depends, HTTPException, Query
+from fastapi.responses import PlainTextResponse
 from pydantic import Field, field_validator, model_validator
 
 from .domain import Model, Role, SafetyError, utcnow
-from .security import principal
+from .security import authorize_site_write, principal, redact
 from .storage import encoded
+from .workspaces import csv_text
+
+
+class PlanEnabled(Model):
+    revision: int = Field(ge=1)
+    enabled: bool
 
 
 class JobStep(Model):
@@ -170,7 +177,7 @@ def guard_work_order_completion(store, row, new_status):
         if (
             not reviewer
             or reviewer.role not in {Role.INSTALLER, Role.ENGINEER}
-            or not reviewer.can_access(row["site_id"])
+            or not reviewer.can_control(row["site_id"])
         ):
             raise SafetyError("maintenance_reviewer_no_longer_authorized")
         if review.get("execution_digest") != execution_digest(store, row):
@@ -209,6 +216,8 @@ def install_maintenance(app, controller, user):
             raise HTTPException(404)
         if not who.can_access(row["site_id"]):
             raise HTTPException(403, "site_access_denied")
+        if revision is not None:
+            authorize_site_write(who, row["site_id"])
         if revision is not None and row["revision"] != revision:
             raise SafetyError("record_changed_reload")
         return row
@@ -247,16 +256,9 @@ def install_maintenance(app, controller, user):
     def invalidate_review(plan):
         plan.update(review=None, submitted_by=None, submitted_at=None, state="IN_PROGRESS")
 
-    @app.get("/api/maintenance/work-orders")
-    async def listing(
-        site_id: str = "",
-        status: str = "",
-        q: str = Query(default="", max_length=200),
-        overdue: bool = False,
-        offset: int = Query(default=0, ge=0),
-        limit: int = Query(default=30, ge=1, le=100),
-        who=Depends(user),
-    ):
+    def filtered_work(who, site_id="", status="", q="", overdue=False):
+        if site_id and not who.can_access(site_id):
+            raise HTTPException(403, "site_access_denied")
         rows = [
             r
             for r in store.list("work_order")
@@ -301,12 +303,52 @@ def install_maintenance(app, controller, user):
         items.sort(
             key=lambda r: (r["status"] in {"resolved", "closed"}, r.get("due_date") or "9999", r["id"])
         )
+        return items
+
+    @app.get("/api/maintenance/work-orders")
+    async def listing(
+        site_id: str = "",
+        status: str = "",
+        q: str = Query(default="", max_length=200),
+        overdue: bool = False,
+        offset: int = Query(default=0, ge=0),
+        limit: int = Query(default=30, ge=1, le=100),
+        who=Depends(user),
+    ):
+        items = filtered_work(who, site_id, status, q, overdue)
         return {
-            "items": items[offset : offset + limit],
+            "items": redact(items[offset : offset + limit]),
             "total": len(items),
             "offset": offset,
             "limit": limit,
         }
+
+    @app.get("/api/maintenance/work-orders/export")
+    async def export_work(
+        site_id: str = "",
+        status: str = "",
+        q: str = Query(default="", max_length=200),
+        overdue: bool = False,
+        who=Depends(user),
+    ):
+        rows = filtered_work(who, site_id, status, q, overdue)
+        return PlainTextResponse(
+            csv_text(
+                rows,
+                [
+                    "id",
+                    "site_id",
+                    "title",
+                    "status",
+                    "assigned_to",
+                    "due_date",
+                    "execution_state",
+                    "description",
+                ],
+            ),
+            media_type="text/csv",
+            headers={"Content-Disposition": "attachment; filename=work-orders.csv"},
+        )
 
     @app.get("/api/maintenance/work-orders/{id}")
     async def detail(id: str, who=Depends(user)):
@@ -321,9 +363,9 @@ def install_maintenance(app, controller, user):
             if not r.get("voided")
         )
         return {
-            "work_order": row,
-            "execution": plan,
-            "time_entries": entries,
+            "work_order": redact(row),
+            "execution": redact(plan),
+            "time_entries": redact(entries),
             "total_minutes": minutes,
             "completion": completion_requirements(store, row),
             "assignees": [
@@ -331,11 +373,15 @@ def install_maintenance(app, controller, user):
                 for item in store.db.execute("SELECT id FROM users WHERE active=1")
                 if (person := principal(store, item["id"]))
                 and person.role != Role.VIEWER
-                and person.can_access(row["site_id"])
+                and person.can_control(row["site_id"])
             ],
-            "documents": [
-                r for r in store.list("document") if r["site_id"] == row["site_id"] and not r.get("archived")
-            ],
+            "documents": redact(
+                [
+                    r
+                    for r in store.list("document")
+                    if r["site_id"] == row["site_id"] and not r.get("archived")
+                ]
+            ),
         }
 
     @app.get("/api/maintenance/work-orders/{id}/events")
@@ -351,7 +397,7 @@ def install_maintenance(app, controller, user):
             (id, row["site_id"], after, limit),
         ).fetchall()
         return {
-            "items": [{"seq": r["seq"], **json.loads(r["body"])} for r in items],
+            "items": redact([{"seq": r["seq"], **json.loads(r["body"])} for r in items]),
             "next_cursor": items[-1]["seq"] if items else after,
         }
 
@@ -362,7 +408,7 @@ def install_maintenance(app, controller, user):
             editable(row)
             for member in body.team:
                 person = principal(store, member)
-                if not person or person.role == Role.VIEWER or not person.can_access(row["site_id"]):
+                if not person or person.role == Role.VIEWER or not person.can_control(row["site_id"]):
                     raise SafetyError("maintenance_team_member_not_authorized")
             previous = store.get("work_execution", id)
             if previous:
@@ -382,7 +428,7 @@ def install_maintenance(app, controller, user):
             # evidence to a step whose instructions could have changed.
             store.put("work_execution", id, saved)
             event(row, who, "maintenance_plan_saved", body.note, {"plan": saved})
-        return saved
+        return redact(saved)
 
     @app.post("/api/maintenance/work-orders/{id}/step")
     async def record_step(id: str, body: JobStepResult, who=Depends(technical)):
@@ -413,7 +459,7 @@ def install_maintenance(app, controller, user):
                 body.note,
                 {"version": plan["version"], "result": plan["results"][body.step_id]},
             )
-        return plan
+        return redact(plan)
 
     @app.post("/api/maintenance/work-orders/{id}/time", status_code=201)
     async def record_time(id: str, body: JobTime, who=Depends(operator)):
@@ -444,7 +490,7 @@ def install_maintenance(app, controller, user):
                 invalidate_review(plan)
                 store.put("work_execution", id, plan)
             event(row, who, "maintenance_time_recorded", body.activity, {"entry": entry})
-        return entry
+        return redact(entry)
 
     @app.post("/api/maintenance/work-orders/{id}/time/{entry_id}/void")
     async def void_time(id: str, entry_id: str, body: JobRevision, who=Depends(operator)):
@@ -461,7 +507,7 @@ def install_maintenance(app, controller, user):
                 invalidate_review(plan)
                 store.put("work_execution", id, plan)
             event(row, who, "maintenance_time_voided", body.note, {"entry_id": entry_id})
-        return entry
+        return redact(entry)
 
     @app.post("/api/maintenance/work-orders/{id}/submit")
     async def submit(id: str, body: JobRevision, who=Depends(technical)):
@@ -477,7 +523,7 @@ def install_maintenance(app, controller, user):
             )
             store.put("work_execution", id, plan)
             event(row, who, "maintenance_submitted", body.note)
-        return plan
+        return redact(plan)
 
     @app.post("/api/maintenance/work-orders/{id}/review")
     async def review(id: str, body: ReviewDecision, who=Depends(technical)):
@@ -512,7 +558,7 @@ def install_maintenance(app, controller, user):
             )
             store.put("work_execution", id, plan)
             event(row, who, "maintenance_reviewed", body.note, {"review": plan["review"]})
-        return plan
+        return redact(plan)
 
     @app.get("/api/maintenance/calendar")
     async def calendar(start: date, end: date, site_id: str = "", who=Depends(user)):
@@ -587,7 +633,7 @@ def install_maintenance(app, controller, user):
                 if len(items) > 10000:
                     raise SafetyError("maintenance_calendar_too_large")
         return {
-            "items": sorted(items, key=lambda r: (r["date"], r["site_id"], r["id"])),
+            "items": redact(sorted(items, key=lambda r: (r["date"], r["site_id"], r["id"]))),
             "end_exclusive": True,
         }
 
@@ -827,7 +873,38 @@ def install_maintenance(app, controller, user):
                 }
             )
         items.sort(key=lambda r: (not r.get("overdue", False), r.get("next_due") or "9999"))
-        return {"items": items, "total": len(items)}
+        return {"items": redact(items), "total": len(items)}
+
+    @app.post("/api/maintenance/plans/{id}/enabled")
+    async def enable_plan(id: str, body: PlanEnabled, who=Depends(operator)):
+        with store.transaction():
+            row = store.get("maintenance_plan", id)
+            if not row or row.get("archived"):
+                raise HTTPException(404)
+            if not who.can_access(row["site_id"]):
+                raise HTTPException(403, "site_access_denied")
+            authorize_site_write(who, row["site_id"])
+            if body.revision != row["revision"]:
+                raise SafetyError("record_changed_reload")
+            row.update(
+                enabled=body.enabled,
+                revision=row["revision"] + 1,
+                updated_at=utcnow().isoformat(),
+                updated_by=who.id,
+            )
+            store.put("maintenance_plan", id, row)
+            store.audit(
+                "operations",
+                {
+                    "event": "maintenance_plan_enabled_changed",
+                    "id": id,
+                    "enabled": body.enabled,
+                    "revision": row["revision"],
+                    "operator": who.id,
+                },
+                row["site_id"],
+            )
+        return redact(row)
 
     @app.post("/api/maintenance/plans/{id}/trigger", status_code=201)
     async def trigger_plan(id: str, who=Depends(operator)):
@@ -836,6 +913,7 @@ def install_maintenance(app, controller, user):
             raise HTTPException(404)
         if not who.can_access(plan["site_id"]):
             raise HTTPException(403, "site_access_denied")
+        authorize_site_write(who, plan["site_id"])
         now = utcnow()
         today_str = now.date().isoformat()
         job_id = hashlib.sha256(f"{id}:manual:{now.isoformat()}".encode()).hexdigest()[:32]
@@ -870,7 +948,7 @@ def install_maintenance(app, controller, user):
                 {"event": "maintenance_plan_triggered", "plan_id": id, "job_id": job_id, "operator": who.id},
                 plan["site_id"],
             )
-        return job
+        return redact(job)
 
     @app.get("/api/maintenance/firmware")
     async def firmware_overview(site_id: str = "", who=Depends(user)):
@@ -952,9 +1030,9 @@ def install_maintenance(app, controller, user):
             )
 
         return {
-            "inventory": inventory,
-            "requests": requests_enriched,
-            "rollouts": all_rollouts,
+            "inventory": redact(inventory),
+            "requests": redact(requests_enriched),
+            "rollouts": redact(all_rollouts),
             "as_of": now.isoformat(),
         }
 
@@ -962,6 +1040,7 @@ def install_maintenance(app, controller, user):
     async def stage_firmware(body: FirmwareStageForm, who=Depends(technical)):
         if not who.can_access(body.site_id):
             raise HTTPException(403, "site_access_denied")
+        authorize_site_write(who, body.site_id)
         dev = controller.device(body.device_id)
         if dev.site_id != body.site_id:
             raise SafetyError("device_site_mismatch")
@@ -997,4 +1076,4 @@ def install_maintenance(app, controller, user):
                 },
                 body.site_id,
             )
-        return row
+        return redact(row)

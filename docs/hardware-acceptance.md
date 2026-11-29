@@ -1,6 +1,8 @@
-# Quy trình nghiệm thu phần cứng và Commissioning 6 bài test điện lực
+# Nghiệm thu điều khiển và đề cương kiểm tra điện tại hiện trường
 
-Trạng thái hiện tại: **CHƯA NGHIỆM THU TRÊN THỰC ĐỊA**. Bằng chứng từ giao diện web hoặc tài liệu API chỉ xác nhận metadata/khung lệnh của thiết bị, không chứng minh khả năng thực thi lệnh ghi và phản hồi điện an toàn trên lưới thực tế. Quy chuẩn kỹ thuật dưới đây là tiêu chuẩn bắt buộc cho đợt nghiệm thu thực địa, tuân thủ nghiêm ngặt **IEC 62446-1:2018** (Grid-connected PV systems), **IEC 62109-1/2** (Safety of power converters), **IEEE 1547-2018** (Interconnection standard) và **Thông tư 39/2015/TT-BCT & 30/2019/TT-BCT** của Bộ Công Thương Việt Nam.
+Trạng thái hiện tại: **CHƯA NGHIỆM THU ĐIỀU KHIỂN GOODWE TRÊN THIẾT BỊ THẬT**. Danh mục cấu hình, giá trị lưu đệm và thông báo thành công trên web chưa chứng minh thiết bị đã áp dụng lệnh.
+
+Đối chiếu mã nguồn GW58, 27-10-2026: sáu bài kiểm tra điện bên dưới là đề cương thử nghiệm tại hiện trường, **không phải chức năng kiểm định đã triển khai, chứng nhận tuân thủ hay điều kiện được mã nguồn tự động xác minh**. Các tham chiếu tiêu chuẩn và ngưỡng đo trong đề cương phải được kỹ sư phụ trách xác nhận theo công trình, tài liệu thiết bị và quy định áp dụng trước khi thực hiện. Chúng không cấp quyền cho agent tự ngắt điện, thử chống đảo lưới, thay đổi bảo vệ hoặc kích hoạt E-Stop. Bài thử điều khiển phần mềm giới hạn nhỏ và có khôi phục được theo dõi riêng qua command engine; không thay thế nghiệm thu điện.
 
 ---
 
@@ -16,7 +18,7 @@ Mỗi trạm solar/BMS trước khi bắt đầu quy trình Commissioning phải
 
 ## 2. Chi tiết 6 bài kiểm tra điện lực chuyên sâu (Six-Step Commissioning Protocol)
 
-Hệ thống EMS Solar Fleet tích hợp trực tiếp quy trình kiểm định 6 bước vào giao diện Commissioning để ghi nhận dữ liệu đo lường trực tiếp, ngăn chặn tình trạng phê duyệt hình thức.
+Đề cương bên dưới dành cho đội kỹ thuật hiện trường. Biểu mẫu Commissioning hiện có chỉ lưu xác nhận thủ công; nó không đo kiểm điện, xác minh tệp thiết bị đo hay tự mở quyền điều khiển.
 
 ```
        [BƯỚC 1]                     [BƯỚC 2]                     [BƯỚC 3]
@@ -97,11 +99,33 @@ Continuity Test (DC & PE)        (Voc / Isc Alignment)      Anti-Islanding Prote
 
 ## 3. Điều kiện tiên quyết để mở khóa quyền điều khiển từ xa (Write Permission Gate)
 
-Hệ thống Solar Fleet EMS áp dụng cơ chế bảo vệ nghiêm ngặt: **Mặc định toàn bộ lệnh ghi từ xa (Remote Control / Schedule Write) bị KHÓA CỨNG (Locked 409)**.
+Mặc định controller chạy chỉ đọc. Luồng vận hành thường trong mã nguồn yêu cầu đồng thời:
 
-Quyền điều khiển chỉ được cấp phát khi hội đủ 4 điều kiện:
-1. **Hoàn thành 6/6 bài test:** Tất cả các kết quả đo lường thực tế phải được kỹ thuật viên nhập đầy đủ dữ liệu đo (V, A, MOhm, s), có file log xuất từ máy đo Fluke/Kyoritsu đính kèm.
-2. **Ký số biên bản nghiệm thu (Digitally Signed Acceptance Sheet):** Có xác nhận họ tên, số chứng chỉ an toàn điện và chữ ký số của Kỹ sư vận hành (Commissioning Engineer).
-3. **Hardware Profile Binding:** Hệ thống tự động gán nhãn `COMMISSIONED_VERIFIED` duy nhất cho cặp `(Station_ID, Device_Serial, Firmware_Version, Logger_MAC)`. Bất kỳ thay đổi nào về phần cứng hoặc cập nhật firmware sẽ tự động thu hồi nhãn này và đưa thiết bị về trạng thái `RE-COMMISSIONING_REQUIRED`.
-4. **Idempotency & Readback Verification:** Mọi lệnh điều khiển sau khi được mở khóa đều phải đi qua luồng: `Capability Check -> Pre-execution Snapshot -> Command Dispatch -> Independent Post-write Telemetry Readback -> Audit Logging`. Nếu đọc lại không khớp trong vòng 30s, hệ thống lập tức rollback và đưa thiết bị vào chế độ cách ly an toàn (Safety Quarantine).
+1. Định nghĩa điều khiển được cài cùng adapter, ánh xạ và dải tham số đã được xem xét; binding nghiệm thu riêng cho đúng thiết bị/kết nối/định danh, còn hạn và không bị thu hồi. `AcceptanceRecord` yêu cầu bằng chứng ghi/đọc lại và hai danh tính kiểm thử, rà soát khác nhau. Biểu mẫu bàn giao không tạo binding này.
+2. Người vận hành có vai trò kỹ thuật, quyền CONTROL trên nhà máy và quyền riêng nếu chức năng yêu cầu. Vai trò Administrator quản trị tài khoản không tự mang quyền điều khiển vật lý.
+3. Bản đọc cấu hình độc lập đủ mới, bản xem trước còn hạn, định danh và quyền không thay đổi, không có lệnh chưa rõ kết quả trên thiết bị.
+4. Controller được bật ghi có chủ đích. Lệnh đi qua tuần tự hóa từng thiết bị, kiểm tra lại trước gửi, idempotency, xác nhận giao nhận có bằng chứng và đọc lại độc lập trước trạng thái thành công.
+
+Thời hạn thực thi mặc định hiện là **90 giây**, không phải cam kết thiết bị phản hồi trong 30 giây. **Không có tự rollback sau timeout.** Mất phản hồi có thể đồng nghĩa lệnh đã tới thiết bị; engine giữ trạng thái chưa rõ kết quả và chặn lệnh tiếp theo để đối soát. Khôi phục chỉ được gửi như một bước riêng sau khi xác định trạng thái, có bản xem trước và kiểm tra điều kiện mới. Không gửi lặp hoặc khôi phục mù.
+
+## 4. Bài thử đầu tiên qua GoodWe SEMS+
+
+Engine đã có luồng thử riêng cho một thay đổi có giới hạn, kiểm tra kết quả
+lệnh cloud và đọc lại sau khi khôi phục. Tài khoản SEMS+ hiện có đã đọc được
+cấu hình do hãng báo cáo. Adapter vẫn thiếu hợp đồng ghi và đọc lại được
+xác minh cho đúng thiết bị. Ngày 10/11/2026, sổ lệnh có 0 lệnh và 0 lượt thử.
+[Bằng chứng đọc thực tế](evidence/goodwe-gw62-live-read-2026-11-10.md)
+
+Để chạy thử qua SEMS+, cần đối chiếu ba bằng chứng cho cùng một tham số:
+
+1. Định danh thiết bị, nhóm và tham số. Có đơn vị, bước thay đổi và giới hạn áp dụng cho model/firmware đã chọn.
+2. Kết quả cuối của chính lệnh vừa gửi. Cần biết phản hồi nào đến từ thiết bị, định danh dùng để nối kết quả với lệnh và cách phân biệt thành công, lỗi hoặc chưa rõ kết quả.
+3. Lượt đọc lấy giá trị tại thiết bị trước khi gửi, sau khi thiết bị áp dụng và sau khi khôi phục. Cần dấu thời gian hoặc bằng chứng tương quan của lần lấy dữ liệu. Thời điểm SolarOne nhận HTTP chỉ ghi nhận lúc nhận phản hồi.
+
+GoodWe có mô tả kênh điều khiển qua Kafka cho thiết bị đã được cấp quyền. Kênh
+này tách kết quả lệnh khỏi kết quả truy vấn tham số. Tài liệu công khai chưa
+định nghĩa cấu trúc phản hồi, thời điểm lấy dữ liệu hay khả năng cấp kênh đó cho
+tài khoản và thiết bị hiện tại. Đây là các mục cần đối chiếu với bộ phận tích
+hợp GoodWe nếu phiên SEMS+ không cung cấp đủ bằng chứng.
+[GoodWe API Technical Document, trang 4 PDF](https://community.goodwe.com/static/images/2024-08-20597794.pdf#page=4)
 

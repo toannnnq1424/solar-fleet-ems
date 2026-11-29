@@ -1,0 +1,284 @@
+{
+  "profiles": [
+    {
+      "id": "goodwe-sec3000c-v06",
+      "name": "GoodWe SEC3000C · Modbus TCP v06",
+      "manufacturer": "GoodWe",
+      "models": [
+        "SEC3000C"
+      ],
+      "source_id": "GOODWE_SEC3000C_MODBUS_V06",
+      "source_path": "§2.1, §3.2–3.3",
+      "source_sha256": "65b58707595f5c3db77946064d6b08fca71d936b873f11cc9ebe79079c372859",
+      "source_revision": "a4f23688918a98781e31b5ce7353b91de789ed6a",
+      "source_url": "https://br.goodwe.com/Ftp/EN/Downloads/GW_SEC3000C_MODBUS-Interface-Definition-Description-EN.pdf",
+      "license": "Manufacturer specification",
+      "transport_hint": "Modbus TCP · FC03 · Unit 0",
+      "unit_id_hint": 0,
+      "max_block_size": 60,
+      "collection_model": "SEC3000C",
+      "limitations": [],
+      "fields": [
+        {
+          "id": "pv_power",
+          "name": "System PV active power",
+          "name_vi": "Công suất tác dụng PV toàn hệ thống",
+          "unit": "kW",
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              20025,
+              20026
+            ],
+            "encoding": "signed",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "pv_regulation_max",
+          "name": "Maximum adjustable PV active power",
+          "name_vi": "Công suất PV điều chỉnh tối đa",
+          "unit": "kW",
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              20060,
+              20061
+            ],
+            "encoding": "unsigned",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "pv_rated",
+          "name": "System rated PV power",
+          "name_vi": "Công suất PV định mức toàn hệ thống",
+          "unit": "kW",
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              20402,
+              20403
+            ],
+            "encoding": "unsigned",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "ess_power",
+          "name": "System ESS active power",
+          "name_vi": "Công suất tác dụng lưu trữ toàn hệ thống",
+          "unit": "kW",
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25011,
+              25012
+            ],
+            "encoding": "signed",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "ess_reactive_power",
+          "name": "System ESS reactive power",
+          "name_vi": "Công suất phản kháng lưu trữ toàn hệ thống",
+          "unit": null,
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25015,
+              25016
+            ],
+            "encoding": "signed",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "ess_rated",
+          "name": "System ESS rated power",
+          "name_vi": "Công suất lưu trữ định mức toàn hệ thống",
+          "unit": "kW",
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25017,
+              25018
+            ],
+            "encoding": "signed",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "combined_power",
+          "name": "Combined PV and ESS active power",
+          "name_vi": "Công suất tác dụng tổng PV và lưu trữ",
+          "unit": "kW",
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25202,
+              25203
+            ],
+            "encoding": "signed",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "ess_charge_max",
+          "name": "Maximum ESS charge power",
+          "name_vi": "Công suất sạc lưu trữ tối đa",
+          "unit": "kW",
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25217,
+              25218
+            ],
+            "encoding": "unsigned",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "ess_discharge_max",
+          "name": "Maximum ESS discharge power",
+          "name_vi": "Công suất xả lưu trữ tối đa",
+          "unit": "kW",
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25219,
+              25220
+            ],
+            "encoding": "unsigned",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "combined_regulation_max",
+          "name": "Maximum adjustable combined active power",
+          "name_vi": "Công suất tổng điều chỉnh tối đa",
+          "unit": "kW",
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25227,
+              25228
+            ],
+            "encoding": "signed",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "combined_regulation_min",
+          "name": "Minimum adjustable combined active power",
+          "name_vi": "Công suất tổng điều chỉnh tối thiểu",
+          "unit": "kW",
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25229,
+              25230
+            ],
+            "encoding": "signed",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "grid_connection",
+          "name": "System grid connection state",
+          "name_vi": "Trạng thái hòa lưới toàn hệ thống",
+          "unit": null,
+          "group": "System",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25235
+            ],
+            "encoding": "unsigned",
+            "scale": 1,
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        {
+          "id": "pv_regulation_target",
+          "name": "PV active power setpoint",
+          "name_vi": "Mức đặt công suất tác dụng PV",
+          "unit": "kW",
+          "group": "Settings",
+          "decode": {
+            "function": 3,
+            "registers": [
+              20013,
+              20014
+            ],
+            "encoding": "unsigned",
+            "scale": 0.1
+          }
+        },
+        {
+          "id": "ess_regulation_target",
+          "name": "ESS active power setpoint",
+          "name_vi": "Mức đặt công suất tác dụng lưu trữ",
+          "unit": "kW",
+          "group": "Settings",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25102,
+              25103
+            ],
+            "encoding": "signed",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "combined_regulation_target",
+          "name": "Combined active power setpoint",
+          "name_vi": "Mức đặt công suất tác dụng tổng",
+          "unit": "kW",
+          "group": "Settings",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25302,
+              25303
+            ],
+            "encoding": "signed",
+            "scale": 0.001
+          }
+        },
+        {
+          "id": "control_mode",
+          "name": "SEC3000C control mode",
+          "name_vi": "Chế độ điều khiển SEC3000C",
+          "unit": null,
+          "group": "Settings",
+          "decode": {
+            "function": 3,
+            "registers": [
+              25401
+            ],
+            "encoding": "unsigned",
+            "scale": 1,
+            "minimum": 0,
+            "maximum": 1
+          }
+        }
+      ],
+      "profile_digest": "87859b92b39287394501b818d16d8c74b0d0021f523d5c9d56169b1787886306"
+    }
+  ]
+}

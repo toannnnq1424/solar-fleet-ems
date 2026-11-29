@@ -1,4 +1,5 @@
 import { l } from './i18n.js';
+import { equipmentCatalog } from './equipment-labels.js';
 
 export function registerReadingsEditor(ui,onChange=()=>{}) {
   const {e,div,p,btn,input,select,field}=ui;
@@ -32,19 +33,40 @@ export function collectionEditor(ui,kind,devices,profile,fieldIds,onValidated) {
   add('agent_id','Mã bộ thu thập đã đăng ký','Registered collector ID');
   add('reviewed_by','Người kiểm tra cấu hình','Configuration reviewer');
   add('evidence_reference','Tài liệu hoặc biên bản đối chiếu','Evidence or review reference');
-  const targets=()=>select([['',l('Chọn thiết bị đã lưu','Choose recorded equipment')],...devices.map(d=>[d.id,d.name||d.serial||d.id])],'');
+  const equipment=equipmentCatalog(devices,ui.state?.fleet?.sites || []);
+  const profileModel = kind === 'model' ? profile?.collection_model : null;
+  const compatible = profileModel ? equipment.filter(({device}) =>
+    device.identity?.vendor === profile.manufacturer && device.identity?.model === profileModel &&
+    device.type === 'DATA_LOGGER') : equipment;
+  const targets=()=>select([['',l('Chọn thiết bị đã lưu','Choose recorded equipment')],
+    ...compatible.map(row=>[row.device.id,row.label])],compatible.length === 1 ? compatible[0].device.id : '');
   let target,transport,logger,bindings=[];
   const extra=div('stack');
   if(kind==='model') {
     target=targets();target.required=true;layout.append(field(l('Thiết bị đích','Target equipment'),target));
-    transport=select([['',l('Chọn giao thức','Choose protocol')],['modbus_tcp','Modbus TCP'],['solarman_v5','SOLARMAN V5']],'');transport.required=true;
+    transport=profileModel ? select([['modbus_tcp','Modbus TCP']], 'modbus_tcp') :
+      select([['',l('Chọn giao thức','Choose protocol')],['modbus_tcp','Modbus TCP'],['solarman_v5','SOLARMAN V5']],'');
+    transport.required=true;
+    if (profileModel) transport.disabled=true;
     layout.append(field(l('Giao thức kết nối','Connection protocol'),transport));
     add('address','Địa chỉ IP nội bộ của thiết bị','Equipment private IP address');
-    add('port','Cổng kết nối đã xác nhận','Confirmed connection port','number',1,65535);
-    add('unit_id','Địa chỉ thiết bị trên đường truyền','Device bus address','number',1,247);
+    const port = add('port','Cổng kết nối đã xác nhận','Confirmed connection port','number',1,65535);
+    const unit = add('unit_id','Địa chỉ thiết bị trên đường truyền','Device bus address','number',profileModel ? 0 : 1,247);
+    if (profileModel) {
+      port.value = '502'; unit.value = String(profile.unit_id_hint); unit.readOnly = true;
+      extra.append(p(l('Nhóm số liệu toàn hệ thống từ bộ điều khiển tại trạm.',
+        'System-wide readings from the on-site controller.'), 'field-help'));
+      if (!compatible.length) extra.append(p(l('Chọn phạm vi có bộ điều khiển đúng model.',
+        'Select a scope containing a controller of the exact model.'), 'field-help'));
+    }
     logger=add('logger_serial','Số sê-ri logger SOLARMAN V5','SOLARMAN V5 logger serial','number',1,4294967295,true);
     transport.onchange=()=>{logger.required=transport.value==='solarman_v5';logger.disabled=transport.value!=='solarman_v5';logger.closest('.field').hidden=logger.disabled;feedback.replaceChildren();};transport.onchange();
-    for(const [key,vi,en] of [['inverter_model','Model biến tần','Inverter model'],['inverter_firmware','Phiên bản phần mềm biến tần','Inverter firmware'],['logger_model','Model bộ thu thập','Collector model'],['logger_firmware','Phiên bản phần mềm bộ thu thập','Collector firmware']])add(key,vi,en);
+    add('inverter_model',profileModel ? 'Model biến tần đã đối chiếu' : 'Model biến tần',
+      profileModel ? 'Reviewed inverter model' : 'Inverter model');
+    add('inverter_firmware','Phiên bản phần mềm biến tần','Inverter firmware');
+    const loggerModel = add('logger_model','Model bộ thu thập','Collector model');
+    add('logger_firmware','Phiên bản phần mềm bộ thu thập','Collector firmware');
+    if (profileModel) { loggerModel.value = profileModel; loggerModel.readOnly = true; }
     extra.append(p(l('Hồ sơ model và thông số đã chọn: ','Selected model and parameters: ')+profile.name+' · '+fieldIds.length,'field-help'));
   }else{
     add('base_url','Địa chỉ máy chủ Home Assistant nội bộ','Local Home Assistant server address');

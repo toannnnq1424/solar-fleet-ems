@@ -1,5 +1,8 @@
-import { l, number } from './i18n.js';
+import { l, number, date } from './i18n.js';
+import { lastVendorMeasurement, vendorReceiptFresh, vendorMeasurementFresh } from './vendor-freshness.js';
 import { icon } from './icons.js';
+import { expandedPanel } from './panel-expand.js';
+import { readingEventApplies } from './vendor-live-panel.js';
 
 // Design references: SEM flow card (MIT), evcc Energyflow. Independent rendering
 // on the global design system; no HA services, zero-filled sensors or inline CSS.
@@ -14,13 +17,13 @@ const branches = [
 
 // All views share one snapshot and sign contract. These are presentation
 // coordinates, not verified electrical topology or source-to-sink allocation.
-// Paths end at separate hub ports, never overlap along a shared trunk.
+// Unallocated readings remain independent branches, without a fictitious device.
 const layouts = {
   compass: {
-    solar: 'M300 150 V240', grid: 'M164 300 H246',
-    battery: 'M300 360 V450', load: 'M354 300 H436',
-    backup: 'M270 345 Q210 380 100 450',
-    generator: 'M500 450 Q390 380 330 345',
+    solar: 'M300 168 V240', grid: 'M168 300 H240',
+    battery: 'M300 360 V432', load: 'M360 300 H432',
+    backup: 'M260 360 V390 Q260 414 235 414 H100 V450',
+    generator: 'M500 450 V414 H365 Q340 414 340 390 V360',
   },
   circuit: {
     solar: 'M100 150 V270 Q100 285 120 285 H246',
@@ -31,12 +34,44 @@ const layouts = {
     generator: 'M164 300 H222 Q230 300 246 300',
   },
   isometric: {
-    solar: 'M164 300 H246', grid: 'M436 300 H354',
-    battery: 'M300 240 V150', load: 'M300 360 V450',
-    backup: 'M330 345 Q390 380 500 450',
-    generator: 'M100 450 Q210 380 270 345',
+    solar: 'M172 380 L270 330', grid: 'M444 250 L342 288',
+    battery: 'M294 288 L286 258', load: 'M354 330 L425 382',
+    backup: 'M300 348 L210 450',
+    generator: 'M100 210 L270 300',
   },
 };
+
+// A balanced set of totals does not establish pairwise source/destination
+// transfers. Each path terminates at a distinct port of the measured scope.
+// No source-to-load route is inferred, even when the totals happen to balance.
+
+const graphPorts = {
+  compass: {solar:[300,90], grid:[90,300], battery:[300,510], load:[510,300], backup:[90,510], generator:[510,510]},
+  isometric: {solar:[144,372], grid:[474,180], battery:[282,180], load:[444,432], backup:[150,510], generator:[90,150]},
+};
+const portDetails = Object.fromEntries(branches.map(([metric, tone, vi, en]) => [tone, {metric, vi, en}]));
+
+function graphPath(geometry, source, target) {
+  const [x0, y0] = graphPorts[geometry][source];
+  const [x1, y1] = graphPorts[geometry][target];
+  const length = Math.hypot(x1 - x0, y1 - y0);
+  const dx = (x1 - x0) / length, dy = (y1 - y0) / length;
+  const edge = Math.min(length / 3, geometry === 'compass' ? 76 : 48);
+  // A slight bend separates crossing paths and two independently reported directions.
+  return `M${x0 + dx * edge} ${y0 + dy * edge} Q${(x0 + x1) / 2 - dy * 35} ${(y0 + y1) / 2 + dx * 35} ${x1 - dx * edge} ${y1 - dy * edge}`;
+}
+
+function observableLinks(graph) {
+  if (!vendorMeasurementFresh(graph?.meta)) return [];
+  const edges = new Map();
+  for (const link of graph.links) {
+    const {source, target} = link;
+    if (source === target || !Object.hasOwn(portDetails, source) || !Object.hasOwn(portDetails, target)) continue;
+    if ([source, target].some(port => graph.power[portDetails[port].metric] === 0)) continue;
+    edges.set(source + ':' + target, link);
+  }
+  return [...edges.values()];
+}
 
 function svgNode(tag, attributes, ...children) {
   const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
@@ -48,6 +83,14 @@ function svgNode(tag, attributes, ...children) {
     else if (child) node.append(child);
   }
   return node;
+}
+
+function flowWire(tone, path, attributes = {}) {
+  const wire = svgNode('g', {class:`power-branch tone-${tone}`, ...attributes});
+  const moving = svgNode('path', {d:path, class:'power-wire-motion'});
+  const arrow = svgNode('path', {d:'M-7 -5 L4 0 L-7 5 L-3 0 Z', class:'power-wire-arrow'});
+  wire.append(svgNode('path', {d:path, class:'power-wire-track'}), moving, arrow);
+  return {wire, moving, arrow};
 }
 
 // --- Rich SVG Geometry Illustrations for Energy Flow Nodes -----------------
@@ -347,6 +390,11 @@ function createBranchArt(tone) {
 export function flowState(metric, snapshot, now = Date.now()) {
   const val = snapshot[metric], meta = snapshot.channels?.[metric];
   if (meta?.quality === 'VENDOR_REPORTED' && Number.isFinite(val)) {
+    if (lastVendorMeasurement(meta, now)) return {value: val, active: false, reverse: false, status: 'LAST_REPORTED'};
+    if (!vendorReceiptFresh(meta, now)) return {value: null, active: false, reverse: false, status: 'RECEIPT_EXPIRED'};
+    if (metric === 'grid_magnitude_w') return {value: val, active: false, reverse: false, status: 'VENDOR_REPORTED'};
+    if (vendorMeasurementFresh(meta, now)) return {value: val, active: Math.abs(val) > 10,
+      reverse: val < 0, status: 'VENDOR_MONITORING'};
     return {value: val, active: false, reverse: false, status: 'VENDOR_REPORTED'};
   }
   const fresh = meta?.quality === 'GOOD' && Number.isFinite(Date.parse(meta.valid_until)) && Date.parse(meta.valid_until) > now;
@@ -356,67 +404,140 @@ export function flowState(metric, snapshot, now = Date.now()) {
 
 class EnergyFlowElement extends HTMLElement {
   connectedCallback() {
+    this.restorePresentation?.();
+    this.startScope?.();
+    this.startScope = null;
     this.refresh?.();
-    this.timer = setInterval(() => this.refresh?.(), 1000);
+    this.timer = setInterval(() => { this.refresh?.(); this.refreshExpanded?.(); }, 1000);
+    this.frame = requestAnimationFrame(time=>this.animateFrame(time));
+    this.onReadings = event => { if (readingEventApplies(event, this.siteId)) this.refreshExpanded?.(true); };
+    document.addEventListener('solar-readings-ready', this.onReadings);
   }
-  disconnectedCallback() { clearInterval(this.timer); }
+  animateFrame(time) {
+    const elapsed = this.lastFrame == null ? 0 : Math.min(100,time-this.lastFrame);
+    this.lastFrame=time; this.advanceMotion?.(elapsed);
+    this.frame=requestAnimationFrame(next=>this.animateFrame(next));
+  }
+  disconnectedCallback() {
+    clearInterval(this.timer); cancelAnimationFrame(this.frame); this.lastFrame=null;
+    document.removeEventListener('solar-readings-ready', this.onReadings);
+  }
 }
 if (!customElements.get('solar-energy-flow')) customElements.define('solar-energy-flow', EnergyFlowElement);
 
-export function energyFlowCard(ui, snapshot = {}, navigate) {
+export function energyFlowCard(ui, snapshot = {}, navigate, options = {}) {
   const { e, div, btn, card, badge } = ui;
   const p = (text, cls = '') => e('p', text, cls);
   const root = document.createElement('solar-energy-flow');
   root.className = 'power-flow';
-  let selectedView = 'compass';
+  root.siteId = options.siteId || ui.state?.site;
+  const viewKey = options.preferInverter ? 'solar-energy-flow-port-view' : 'solar-energy-flow-view';
+  let selectedView = options.deviceScope || options.preferInverter ? 'inverter' : 'compass';
   try {
-    const saved = localStorage.getItem('solar-energy-flow-view');
-    if (Object.hasOwn(layouts, saved)) selectedView = saved;
+    const saved = localStorage.getItem(viewKey);
+    if (!options.deviceScope && (Object.hasOwn(layouts, saved) || saved==='inverter')) selectedView = saved;
   } catch { /* Presentation still works when browser storage is unavailable. */ }
   root.dataset.view = selectedView;
+  root.dataset.scope = options.deviceScope ? 'device' : 'plant';
+  let plantSnapshot = snapshot, selectedDevice = options.devices?.find(d=>d.id===options.selectedDevice)?.id || options.devices?.[0]?.id || '', scopeRequest = 0;
+  const geometry = () => root.dataset.view === 'inverter' ? 'circuit' : root.dataset.view;
+  const vendorGraph = () => root.dataset.scope === 'plant' && Object.hasOwn(graphPorts, geometry()) ?
+    snapshot.vendorGraph : null;
+  // Do not pair vendor-reported edges with numbers from a different meter/snapshot.
+  const viewSnapshot = () => {
+    const graph = vendorGraph();
+    return graph ? {...graph.power, channels:Object.fromEntries(
+      Object.keys(graph.power).map(metric => [metric, graph.meta]))} : snapshot;
+  };
+  const loadCurrent = () => root.dataset.scope === 'device' && options.loadDeviceSnapshot ?
+    options.loadDeviceSnapshot(selectedDevice) : options.loadSnapshot?.();
   const outer = card(l('Dòng năng lượng', 'Energy flow'));
   outer.classList.add('energy-flow-card');
+  outer.updatePlantSnapshot = next => {
+    plantSnapshot = next || {};
+    if (root.dataset.scope !== 'plant') return;
+    snapshot = plantSnapshot;
+    root.refresh();
+  };
+  const expandedNote = outer.querySelector('.panel-snapshot-note');
+  let refreshing = false, lastAttempt = 0, queued = false;
+  const receiptStatus = p('', 'small muted flow-receipt-status');
+  receiptStatus.setAttribute('role', 'status');
+  if (options.loadSnapshot && expandedNote) {
+    expandedNote.textContent = l('Tự làm mới từ SolarOne · 15 giây', 'SolarOne snapshot refresh · 15 seconds');
+    expandedNote.title = l('Không tăng tần suất gọi hãng. Các vùng bên ngoài cập nhật lại khi thu nhỏ.',
+      'Vendor polling is unchanged. Other panels refresh after collapse.');
+  }
+  root.refreshExpanded = async (force = false) => {
+    if (!options.loadSnapshot || !root.isConnected || document.hidden || outer.closest('[inert]') ||
+        expandedPanel() && expandedPanel() !== outer) return;
+    if (refreshing) { queued ||= force; return; }
+    if (!force && Date.now() - lastAttempt < 15000) return;
+    const version = outer.dataset.expansionVersion, request = scopeRequest;
+    const expanded = expandedPanel();
+    refreshing = true; lastAttempt = Date.now();
+    if (latest) latest.disabled = true;
+    const current = () => root.isConnected && !document.hidden && !outer.closest('[inert]') &&
+      expandedPanel() === expanded && outer.dataset.expansionVersion === version && request === scopeRequest;
+    try {
+      const next = await loadCurrent();
+      if (!current()) return;
+      snapshot = next || {};
+      if (root.dataset.scope === 'plant') plantSnapshot = snapshot;
+      root.refresh();
+      receiptStatus.textContent = l('Bản lưu SolarOne · ', 'Snapshot checked at ') + new Date().toLocaleTimeString();
+      receiptStatus.title = l('Thời điểm đọc bản lưu, không phải thời điểm đo của hãng.',
+        'Snapshot retrieval time, not the vendor measurement time.');
+    } catch {
+      if (!current()) return;
+      snapshot = {};
+      if (root.dataset.scope === 'plant') plantSnapshot = snapshot;
+      inspected = null; inspector.hidden = true; root.refresh();
+      receiptStatus.textContent = l('Không đọc được bản lưu. Kiểm tra phiên đăng nhập/kết nối; số cũ đã được ẩn.',
+        'Snapshot unavailable. Check session/connection; previous values have been cleared.');
+    } finally {
+      refreshing = false; if (latest) latest.disabled = false;
+      if (queued) { queued = false; queueMicrotask(() => root.refreshExpanded(true)); }
+    }
+  };
   const inspector = div('flow-reading-inspector');
   inspector.setAttribute('role', 'tooltip');
   inspector.hidden = true;
   let inspected = null;
   const inspect = entry => {
     inspected = entry;
-    const meta = snapshot.channels?.[entry.metric];
+    const shown = viewSnapshot();
+    const meta = shown.channels?.[entry.metric];
     inspector.replaceChildren(e('strong', entry.label),
       div('row', e('b', entry.reading.textContent), e('span', entry.direction.textContent)),
       p(entry.source.textContent),
-      p(meta?.quality === 'VENDOR_REPORTED' ? l('Hãng báo cáo · chưa xác minh thời gian đo.', 'Vendor reported · measurement time unverified.') :
-        meta?.quality === 'GOOD' && flowState(entry.metric, snapshot).status === 'GOOD' ?
+      p(meta?.quality === 'VENDOR_REPORTED' ? (vendorMeasurementFresh(meta) ? l('Giám sát qua cloud', 'Cloud monitoring') : l('Hãng báo cáo · thời gian đo chưa đủ điều kiện.', 'Vendor reported · measurement time unavailable or expired.')) :
+        meta?.quality === 'GOOD' && flowState(entry.metric, shown).status === 'GOOD' ?
           l('Số đo hợp lệ trong cửa sổ cập nhật.', 'Accepted reading within its freshness window.') :
           l('Thiếu số đo hợp lệ hoặc số đo đã hết hạn.', 'Missing accepted reading or freshness expired.')));
+    if (meta?.quality === 'VENDOR_REPORTED') inspector.append(
+      ...(meta.source_device_name ? [p(l('Cổng tải dự phòng của ', 'Backup port on ') + meta.source_device_name)] : []),
+      p((meta.source_timezone ? l('Giờ hãng báo cáo: ', 'Vendor clock: ') :
+        l('Giờ hãng (chưa có múi giờ): ', 'Vendor clock (timezone unverified): ')) +
+        (meta.source_clock || '—') + (meta.source_timezone ? ' · ' + meta.source_timezone : '')),
+      p(l('SolarOne nhận: ', 'SolarOne received: ') + date(meta.received_at)),
+      p(l('Hạn bản nhận, không phải giờ đo: ', 'Receipt deadline, not measurement time: ') + date(meta.receipt_valid_until)));
+    if (meta?.quality === 'VENDOR_REPORTED' && !vendorReceiptFresh(meta) && !lastVendorMeasurement(meta)) inspector.append(
+      p(l('Đã ẩn số cũ: bản nhận hết hạn hoặc thiếu thời hạn hợp lệ.',
+        'Old values hidden: receipt expired or valid deadline unavailable.')));
     inspector.hidden = false;
   };
-  const hasGenerator = snapshot.generator_w != null || snapshot.channels?.generator_w?.sources?.length > 0;
-  const stage = div('power-flow-stage' + (hasGenerator ? ' has-generator' : ''));
+  const stage = div('power-flow-stage');
   const svg = svgNode('svg', { viewBox: '0 0 600 600', preserveAspectRatio: 'none', class: 'power-flow-wires', 'aria-hidden': 'true' });
   stage.append(svg);
-
-  // Neutral aggregation point: do not invent an inverter throughput by adding
-  // PV and battery power (which can double-count the very same energy).
-  const hub = btn('', () => navigate('devices'), 'power-node power-hub');
-  const hubArtWrap = div('power-node-art');
-  hubArtWrap.append(icon('network'));
-  hub.append(hubArtWrap, e('b', l('Tổng hợp', 'Summary')),
-    p(l('Sơ đồ minh họa', 'Illustrative layout'), 'small muted'));
-  hub.title = l('Điểm tổng hợp số liệu, không phải sơ đồ đấu dây đã xác minh.', 'Measurement summary, not a verified wiring diagram.');
-  stage.append(hub);
+  const converter=div('power-converter');
+  converter.setAttribute('role','img');
+  stage.append(converter);
 
   const nodes = [];
   for (const [metric, tone, vi, en, route] of branches) {
-    if (metric === 'generator_w' && !hasGenerator) continue;
-    const path = layouts[selectedView][tone];
-    const wire = svgNode('g', { class: `power-branch tone-${tone}`, 'data-metric': metric });
-    wire.append(svgNode('path', { d: path, class: 'power-wire-track' }));
-    const moving = svgNode('path', { d: path, class: 'power-wire-motion' });
-    wire.append(moving);
-    const arrow = svgNode('path', { d: 'M-6 -5 L1 0 L-6 5', class: 'power-wire-arrow' });
-    wire.append(arrow);
+    const path = layouts[geometry()][tone];
+    const {wire, moving, arrow} = flowWire(tone, path, {'data-metric':metric});
     svg.append(wire);
 
     const node = btn('', () => navigate(route), `power-node tone-${tone} node-${tone}`);
@@ -427,7 +548,9 @@ export function energyFlowCard(ui, snapshot = {}, navigate) {
     const source = p('', 'small muted power-source');
     node.append(artWrap, div('power-node-heading', e('b', l(vi, en))), reading, direction, source);
     stage.append(node);
-    const entry = { metric, wire, node, art, reading, direction, source, arrow, moving, label: l(vi, en), tone };
+    const legend = div(`row tone-${tone}`, e('span', '●'), e('span', l(vi, en)));
+    const entry = { metric, originalMetric:metric, wire, node, art, reading, direction, source, arrow, moving, legend,
+      progress:.18 + nodes.length*.13, path, length:0, label: l(vi, en), tone };
     node.onpointerenter = () => inspect(entry);
     node.onfocus = () => inspect(entry);
     const hideInspector = () => { inspected = null; inspector.hidden = true; };
@@ -437,20 +560,86 @@ export function energyFlowCard(ui, snapshot = {}, navigate) {
     nodes.push(entry);
   }
 
+  const graphLayer = svgNode('g', {class:'power-reported-graph'});
+  svg.append(graphLayer);
+  const graphSummary = div('flow-reported-paths');
+  graphSummary.hidden = true;
+  const graphCaption = e('strong');
+  const graphItems = e('ul');
+  graphSummary.append(graphCaption, graphItems);
+  let wires = nodes, graphSignature = '';
+  const portLabel = port => l(portDetails[port].vi, portDetails[port].en);
+  function showReportedPaths(graph, layout) {
+    const links = graph ? observableLinks(graph) : [];
+    const current = vendorMeasurementFresh(graph?.meta);
+    const signature = JSON.stringify([graph?.vendor, layout, current, links]);
+    if (signature !== graphSignature) {
+      graphSignature = signature;
+      graphLayer.replaceChildren();
+      const entries = links.map(({source,target}, index) => {
+        const path = graphPath(layout, source, target);
+        const entry = flowWire(source, path, {'data-source':source,'data-target':target});
+        entry.wire.classList.add('is-active', 'is-reported');
+        graphLayer.append(entry.wire);
+        const length = entry.moving.getTotalLength();
+        entry.moving.setAttribute('stroke-dasharray', `20 ${length+20}`);
+        return {...entry, path, length, active:true, reverse:false, progress:.32 + index % 3 * .12};
+      });
+      wires = nodes.concat(entries);
+      graphCaption.textContent = graph ? l('Luồng ghi nhận · ', 'Reported paths · ') +
+        (graph.vendor || l('Hãng', 'Vendor')) : '';
+      graphItems.replaceChildren(...(links.length ?
+        links.map(({source,target}) => e('li', portLabel(source) + ' → ' + portLabel(target))) :
+        [e('li', current ? l('Hãng chưa ghi nhận đường đang truyền điện.', 'No active path reported.') :
+          l('Chờ bản đo mới để hiển thị chiều dòng điện.', 'Waiting for a fresh reading to show directions.'))]));
+    }
+    graphSummary.hidden = !graph;
+    return links.length;
+  }
+
   const views = [
     ['isometric', 'Mô hình phối cảnh', 'Perspective model', 'layers'],
     ['compass', 'Sơ đồ dòng điện', 'Power flow', 'network'],
-    ['circuit', 'Sơ đồ thiết bị', 'Equipment diagram', 'device'],
+    ['circuit', 'Sơ đồ nhà máy', 'Plant diagram', 'home'],
+    ['inverter', 'Biến tần', 'Inverter diagram', 'device'],
   ];
+  const devicePicker = e('select');
+  devicePicker.setAttribute('aria-label',l('Biến tần trên sơ đồ','Diagram inverter'));
+  for (const d of options.devices || []) {
+    const option=e('option',d.name || d.serial || d.id); option.value=d.id; devicePicker.append(option);
+  }
+  devicePicker.value=selectedDevice;
+  const scopeStatus=p('', 'small muted');
+  const scopeControls=div('flow-scope-controls',devicePicker,scopeStatus);
+  const selectScope = async () => {
+    const request=++scopeRequest;
+    selectedDevice=devicePicker.value || selectedDevice;
+    options.onDeviceSelection?.(selectedDevice);
+    const deviceMode=root.dataset.view==='inverter';
+    root.dataset.scope=deviceMode || options.deviceScope ? 'device' : 'plant';
+    devicePicker.hidden=!deviceMode || !!options.deviceScope;
+    scopeControls.hidden=!deviceMode;
+    if (!deviceMode || options.deviceScope) { snapshot=plantSnapshot; root.refresh(); return; }
+    snapshot={}; root.refresh();
+    scopeStatus.textContent=selectedDevice ? l('Đang đọc biến tần…','Loading inverter…') : l('Chưa có biến tần liên kết','No linked inverter');
+    if (!selectedDevice || !options.loadDeviceSnapshot) return;
+    try {
+      const next=await options.loadDeviceSnapshot(selectedDevice);
+      if (request!==scopeRequest || !root.isConnected) return;
+      snapshot=next || {}; scopeStatus.textContent=''; root.refresh();
+    } catch {
+      if (request!==scopeRequest || !root.isConnected) return;
+      snapshot={}; scopeStatus.textContent=l('Không đọc được biến tần. Chọn lại để thử.','Unable to read inverter. Select again to retry.'); root.refresh();
+    }
+  };
+  devicePicker.onchange=selectScope;
+  scopeControls.hidden=true;
   const viewButtons = views.map(([view, vi, en, glyph]) => {
     const button = btn('', () => {
       root.dataset.view = view;
-      try { localStorage.setItem('solar-energy-flow-view', view); } catch { /* Optional UI preference only. */ }
-      for (const entry of nodes) {
-        for (const path of entry.wire.querySelectorAll('.power-wire-track,.power-wire-motion')) path.setAttribute('d', layouts[view][entry.tone]);
-      }
+      try { localStorage.setItem(viewKey, view); } catch { /* Optional UI preference only. */ }
       for (const item of viewButtons) item.setAttribute('aria-pressed', String(item.dataset.view === view));
-      root.refresh();
+      selectScope();
     }, 'flow-view-button');
     button.append(icon(glyph), e('span', l(vi, en)));
     button.dataset.view = view;
@@ -459,6 +648,21 @@ export function energyFlowCard(ui, snapshot = {}, navigate) {
     return button;
   });
   const viewPicker = div('flow-view-picker', ...viewButtons);
+  root.restorePresentation = () => {
+    if (options.deviceScope) return;
+    let view = root.dataset.view;
+    try {
+      const saved = localStorage.getItem(viewKey);
+      if (Object.hasOwn(layouts, saved) || saved === 'inverter') view = saved;
+    } catch { /* Optional display preference only. */ }
+    const preferred = options.getSelectedDevice?.();
+    const device = options.devices?.find(item => item.id === preferred)?.id || selectedDevice;
+    if (view === root.dataset.view && device === selectedDevice) return;
+    root.dataset.view = view; selectedDevice = device; devicePicker.value = device;
+    for (const button of viewButtons) button.setAttribute('aria-pressed', String(button.dataset.view === view));
+    selectScope();
+  };
+  if (options.deviceScope) viewPicker.hidden=true;
   viewPicker.setAttribute('role', 'group');
   viewPicker.setAttribute('aria-label', l('Cách xem dòng năng lượng', 'Energy flow presentation'));
 
@@ -467,6 +671,7 @@ export function energyFlowCard(ui, snapshot = {}, navigate) {
     tableMode = !tableMode; root.classList.toggle('is-table', tableMode);
     mode.textContent = tableMode ? l('Sơ đồ', 'Diagram view') : l('Dạng bảng', 'Table view');
     mode.setAttribute('aria-pressed', String(tableMode));
+    motion.hidden = tableMode;
   });
   const motion = btn(l('Dừng chuyển động', 'Pause motion'), () => {
     paused = !paused; root.classList.toggle('is-paused', paused);
@@ -475,92 +680,236 @@ export function energyFlowCard(ui, snapshot = {}, navigate) {
   });
   // Read-only presentation choices, preserved by the live monitor on refresh.
   mode.dataset.monitorChoice = 'energy-flow-mode';
+  mode.setAttribute('aria-pressed', 'false');
+  motion.setAttribute('aria-pressed', 'false');
   motion.dataset.monitorChoice = 'energy-flow-motion';
-  const full = btn(l('Toàn màn hình', 'Fullscreen'), async () => {
-    if (document.fullscreenElement === outer) {
-      try { await document.exitFullscreen(); } catch { /* Page may have exited concurrently. */ }
-    }
-    else if (outer.requestFullscreen) {
-      try { await outer.requestFullscreen(); } catch { outer.classList.toggle('is-expanded'); }
-    } else outer.classList.toggle('is-expanded');
-  });
+  const latest = options.loadSnapshot ? btn(l('Đọc bản lưu mới', 'Read latest snapshot'), () => root.refreshExpanded(true)) : null;
+  if (latest) {
+    latest.classList.add('flow-refresh');
+    latest.prepend(icon('refresh'));
+  }
   const summary = badge('', 'gray');
+  summary.classList.add('flow-source-badge');
+  const sampleTime = e('time', '', 'flow-sample-time small muted');
+  const updateText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+  const motionStatus = p('', 'flow-motion-status');
+  motionStatus.setAttribute('role', 'status');
+
+  const inverterPrompt = btn(l('Xem số đo biến tần', 'View inverter readings'), () =>
+    viewButtons.find(button => button.dataset.view === 'inverter').click(), 'link');
+  inverterPrompt.hidden = true;
 
   root.refresh = () => {
     root.classList.toggle('is-hidden', document.hidden);
-    let count = 0;
+    let count = 0, visibleCount = 0, activeCount = 0;
+    const measurementTimes = new Set();
+    const lastTimes = new Set();
+    const shown = viewSnapshot();
+    const hasGenerator = shown.generator_w != null || shown.channels?.generator_w?.sources?.length > 0;
+    stage.classList.toggle('has-generator', hasGenerator);
+    const deviceMode=root.dataset.scope==='device';
+    const layout = geometry();
+    const graph = vendorGraph();
+    root.dataset.routing = graph ? 'vendor-paths' : 'scope-ports';
+    inverterPrompt.hidden = deviceMode || !selectedDevice || Object.keys(shown.channels || {}).some(
+      metric => Number.isFinite(shown[metric]));
+    converter.hidden = !!graph;
+    activeCount += showReportedPaths(graph, layout);
+    if (converter.dataset.scope !== root.dataset.scope) {
+      converter.dataset.scope = root.dataset.scope;
+      converter.replaceChildren(icon(deviceMode?'device':'home'),e('span',deviceMode?l('Biến tần','Inverter'):l('Nhà máy','Plant')));
+      converter.setAttribute('aria-label',deviceMode?l('Biến tần đang chọn','Selected inverter'):l('Phạm vi dữ liệu nhà máy','Plant measurement boundary'));
+    }
+    const soc = flowState('battery_soc', shown).value;
 
     for (const entry of nodes) {
-      const state = flowState(entry.metric, snapshot);
+      const ports = deviceMode && shown.reported_port_scope === 'inverter';
+      entry.metric = entry.originalMetric;
+      if (deviceMode && entry.originalMetric === 'load_w') entry.metric = ports ? 'inverter_load_w' : 'inverter_ac_w';
+      if (entry.originalMetric === 'grid_w' && shown.grid_w == null && (ports || shown.grid_magnitude_w != null))
+        entry.metric = 'grid_magnitude_w';
+      if (entry.originalMetric==='load_w') {
+        entry.label=ports ? l('Cổng tải','Load port') : deviceMode?l('Đầu ra AC','AC output'):l('Tải tiêu thụ','Site load');
+        entry.node.querySelector('.power-node-heading b').textContent=entry.label;
+        entry.node.setAttribute('aria-label',entry.label);
+        updateText(entry.legend.lastElementChild, entry.label);
+      }
+      const hidden = entry.metric === 'generator_w' && !hasGenerator;
+      entry.node.hidden = hidden; entry.legend.hidden = hidden;
+      const state = flowState(entry.metric, shown);
+      const wireHidden = hidden || !!graph || (!state.active && Object.hasOwn(graphPorts, layout));
+      entry.wire.toggleAttribute('hidden', wireHidden);
+      const path = layouts[geometry()][entry.tone];
+      if (path!==entry.path || !entry.length) {
+        entry.path=path;
+        for (const element of entry.wire.querySelectorAll('.power-wire-track,.power-wire-motion')) element.setAttribute('d',path);
+        entry.length=entry.moving.getTotalLength();
+        if (!entry.initialized) {
+          entry.progress=(performance.now()/1000/Math.max(7,entry.length/32)+entry.progress)%1;
+          entry.initialized=true;
+        }
+        entry.moving.setAttribute('stroke-dasharray', `20 ${entry.length+20}`);
+      }
+      if (hidden) {
+        entry.active = false;
+        entry.wire.classList.remove('is-active');
+        entry.node.classList.remove('is-transferring');
+        if (inspected === entry) { inspected = null; inspector.hidden = true; }
+        continue;
+      }
+      visibleCount++;
+      if (state.active && !wireHidden) activeCount++;
       const { value: val } = state;
       count += val !== null ? 1 : 0;
 
       entry.wire.classList.toggle('is-active', state.active);
       entry.wire.classList.toggle('is-reversed', state.reverse);
-      entry.wire.classList.toggle('is-unverified', state.status !== 'GOOD');
-      // Explicit arrow direction follows the same sign gate as moving pulses.
-      // A stopped or unverified branch has neither arrow nor animation.
-      if (state.active) {
-        const length = entry.moving.getTotalLength();
-        const mid = entry.moving.getPointAtLength(length * .6);
-        const next = entry.moving.getPointAtLength(length * .6 + 1);
-        const angle = Math.atan2(next.y - mid.y, next.x - mid.x) * 180 / Math.PI + (state.reverse ? 180 : 0);
-        entry.arrow.setAttribute('transform', `translate(${mid.x} ${mid.y}) rotate(${angle})`);
-      }
+      entry.wire.classList.toggle('is-unverified', !['GOOD','VENDOR_MONITORING'].includes(state.status));
+      if (entry.active && state.active && entry.reverse !== state.reverse) entry.progress = 1 - entry.progress;
+      entry.active=state.active && !wireHidden; entry.reverse=state.reverse;
       const absVal = Math.abs(val || 0);
       entry.wire.dataset.direction = !state.active ? 'stopped' : state.reverse ? 'reverse' : 'forward';
       entry.wire.dataset.power = !state.active ? 'none' : absVal >= 5000 ? 'high' : absVal >= 1000 ? 'medium' : 'low';
+      const idle = val !== null && absVal <= 10;
+      entry.wire.classList.toggle('is-idle', idle);
+      entry.node.classList.toggle('is-idle', idle);
       entry.node.classList.toggle('is-unavailable', val === null);
-      entry.reading.textContent = val === null ? '—' : absVal >= 1000 ? `${number(absVal / 1000, 2)} kW` : `${number(absVal, 0)} W`;
+      entry.node.classList.toggle('is-transferring', state.active && !idle);
+      if (entry.value !== val) {
+        entry.value = val;
+        if (val === null) entry.reading.textContent = '—';
+        else entry.reading.replaceChildren(
+          e('span', absVal >= 1000 ? number(absVal / 1000, 3) : number(absVal, 0)),
+          e('small', absVal >= 1000 ? ' kW' : ' W', 'power-unit'));
+      }
 
-      let direction = state.status === 'STALE' ? l('Số đo đã cũ', 'Reading expired') : l('Chưa có số đo hợp lệ', 'No accepted measurement');
+      let direction = state.status === 'RECEIPT_EXPIRED' ? l('Bản nhận đã cũ / chưa rõ hạn', 'Receipt expired / deadline unavailable') :
+        state.status === 'STALE' ? l('Số đo đã cũ', 'Reading expired') : l('Chưa có số đo hợp lệ', 'No accepted measurement');
       if (val !== null) {
         if (entry.metric === 'battery_w') direction = val > 0 ? l('Đang sạc', 'Charging') : val < 0 ? l('Đang xả', 'Discharging') : l('Chờ', 'Idle');
         else if (entry.metric === 'grid_w') direction = val > 0 ? l('Nhập lưới', 'Import') : val < 0 ? l('Xuất lưới', 'Export') : l('Cân bằng', 'Balanced');
         else direction = Math.abs(val) <= 10 ? l('Công suất thấp / chờ', 'Low power / idle') : l('Đang truyền điện', 'Power flowing');
       }
+      if (entry.metric === 'grid_magnitude_w' && val != null) direction = l('Độ lớn · chưa rõ chiều', 'Magnitude · direction unverified');
       entry.direction.textContent = direction;
       // Keep charge/discharge visible for a signed vendor value, but do not
       // animate it or imply that its source clock has been verified.
-      if (state.status === 'VENDOR_REPORTED' && !['battery_w', 'grid_w'].includes(entry.metric)) {
+      if (state.status === 'VENDOR_REPORTED' && !['battery_w', 'grid_w','grid_magnitude_w'].includes(entry.metric)) {
         entry.direction.textContent = l('Hãng báo cáo', 'Vendor reported');
       }
 
-      const meta = snapshot.channels?.[entry.metric];
+      const meta = shown.channels?.[entry.metric];
+      if (state.status === 'LAST_REPORTED') {
+        lastTimes.add(meta.source_timestamp);
+        entry.direction.textContent = l('Số gần nhất', 'Last reading');
+      }
+      if (val !== null) {
+        const timestamp = meta?.source_timestamp;
+        measurementTimes.add(['GOOD','VENDOR_MONITORING'].includes(state.status) &&
+          typeof timestamp === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/.test(timestamp) ? Date.parse(timestamp) : NaN);
+      }
       const origins = [...new Set((meta?.sources || []).map(s => s.source))];
-      const soc = flowState('battery_soc', snapshot).value;
 
       if (entry.metric === 'battery_w') {
         const isCharging = state.active && val > 10;
         const isDischarging = state.active && val < -10;
-        updateBatteryIllustration(entry.art, soc, isCharging, isDischarging);
+        const batteryState = [soc, isCharging, isDischarging].join(':');
+        if (entry.batteryState !== batteryState) {
+          entry.batteryState = batteryState;
+          updateBatteryIllustration(entry.art, soc, isCharging, isDischarging);
+        }
         if (soc != null) {
-          entry.source.textContent = `SOC ${number(soc, 1)}%`;
+          const batteryOne = ports && shown.channels?.battery_soc?.quality === 'VENDOR_REPORTED';
+          entry.source.textContent = (batteryOne ? l('Pin 1 · ','Battery 1 · ') : '') + `SOC ${number(soc, 1)}%`;
           entry.node.dataset.soc = String(Math.round(Math.min(100, Math.max(0, soc))));
         } else {
+          delete entry.node.dataset.soc;
           entry.source.textContent = origins.join(' · ') || l('Chưa có SOC', 'No SOC');
         }
       } else {
         entry.source.textContent = origins.join(' · ');
       }
-      entry.node.title = `${entry.label} · ${state.status}\n${(meta?.sources || []).map(s => `${s.device_id} · ${s.metric} · ${s.source_timestamp}`).join('\n')}`;
+      // Technical provenance belongs in the explicit details panel, not hover UI.
+      entry.node.title = `${entry.label} · ${direction}`;
     }
 
-    const vendor = Object.values(snapshot.channels || {}).some(channel => channel.quality === 'VENDOR_REPORTED');
-    summary.textContent = vendor ? l('Hãng báo cáo · chưa xác minh thời gian', 'Vendor reported · time unverified') :
-      `${count}/${nodes.length} ${l('nhánh có số đo', 'measured branches')}`;
+    const vendor = Object.values(shown.channels || {}).some(channel => channel.quality === 'VENDOR_REPORTED');
+    const expiredReceipt = (graph && !vendorReceiptFresh(graph.meta)) || Object.values(shown.channels || {}).some(channel =>
+      channel.quality === 'VENDOR_REPORTED' && !vendorReceiptFresh(channel));
+    const monitored = Object.values(shown.channels || {}).some(channel => vendorMeasurementFresh(channel));
+    updateText(summary, monitored ? l('Đồng bộ cloud', 'Cloud monitoring') :
+      lastTimes.size ? l('Số đo gần nhất · chờ cập nhật', 'Last readings · awaiting update') :
+      vendor ? l('Dữ liệu hãng · chờ bản đo mới', 'Vendor data · awaiting fresh measurement') :
+        `${count}/${visibleCount} ${l('nhánh có số đo', 'measured branches')}`);
+    summary.dataset.freshness = monitored || (!vendor && count) ? 'current' : vendor ? 'waiting' : 'empty';
+    const timestamp = measurementTimes.size === 1 ? measurementTimes.values().next().value : NaN;
+    sampleTime.hidden = !Number.isFinite(timestamp);
+    if (!sampleTime.hidden) {
+      const iso = new Date(timestamp).toISOString();
+      sampleTime.dateTime = iso;
+      updateText(sampleTime, l('Giờ đo ', 'Measured ') + date(iso));
+    } else if (lastTimes.size === 1 && !monitored) {
+      const iso = lastTimes.values().next().value;
+      sampleTime.hidden = false;
+      sampleTime.dateTime = iso;
+      updateText(sampleTime, l('Giờ đo gần nhất ', 'Last measured ') + date(iso));
+    }
+    motionStatus.dataset.motionState = activeCount ? (paused ? 'paused' : 'available') : 'unavailable';
+    updateText(motionStatus, activeCount ? (paused ?
+      l('Bạn đã dừng hiệu ứng. Mũi tên vẫn chỉ chiều của số đo hợp lệ.', 'Motion paused by you. Arrows still show the accepted measurement direction.') :
+      l('Mũi tên chỉ chiều công suất đã xác minh; chuyển động là minh họa theo bản đo, không phải luồng đo tức thời.',
+        'Arrows show verified power direction; motion illustrates the measurement snapshot, not an instantaneous stream.')) : lastTimes.size ?
+      l('Hiển thị số đo gần nhất. Mũi tên sẽ hoạt động khi có số đo mới đủ điều kiện.',
+        'Showing last readings. Arrows resume when a fresh accepted measurement arrives.') : expiredReceipt ?
+      l('Đã ẩn số cũ: bản nhận của hãng hết hạn hoặc thiếu thời hạn hợp lệ. Đọc bản lưu không gia hạn dữ liệu; cần bản nhận mới từ hãng.',
+        'Old values hidden: vendor receipt expired or valid deadline unavailable. Reading the snapshot does not renew it; a new vendor receipt is required.') : vendor ?
+      l('Chưa chạy mũi tên: thời gian đo của hãng chưa được xác minh. Đường nét đứt chỉ là liên kết minh họa, không xác nhận điện đang truyền.',
+        'Motion unavailable: vendor measurement time is unverified. Dashed links illustrate connections, not confirmed power transfer.') :
+      l('Không có nhánh đủ điều kiện chạy mũi tên: số đo thiếu, đã cũ hoặc công suất đang chờ. Đường nối không khẳng định dòng điện.',
+        'No branch qualifies for motion: readings are missing, expired or idle. Links do not establish current flow.'));
     if (inspected) inspect(inspected);
+    root.advanceMotion(0);
   };
 
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  root.advanceMotion = elapsed => {
+    const stopped=paused || document.hidden || tableMode || reducedMotion.matches;
+    if (stopped && elapsed && !reducedMotion.matches) return;
+    for (const entry of wires) {
+      if (!entry.active || !entry.length) continue;
+      // One slow travelling arrow, independent of watts. No flashing stream or
+      // stationary arrowhead: refresh retains phase rather than restarting it.
+      const duration=Math.max(7,entry.length/32);
+      if (reducedMotion.matches) entry.progress=.5;
+      else if (!stopped) entry.progress=(entry.progress+elapsed/(duration*1000))%1;
+      const distance=(entry.reverse ? 1-entry.progress : entry.progress)*entry.length;
+      if (entry.lastDistance === distance && entry.lastReverse === entry.reverse && entry.lastPath === entry.path) continue;
+      Object.assign(entry, {lastDistance:distance,lastReverse:entry.reverse,lastPath:entry.path});
+      const point=entry.moving.getPointAtLength(distance);
+      const left=entry.moving.getPointAtLength(Math.max(0,distance-.5));
+      const right=entry.moving.getPointAtLength(Math.min(entry.length,distance+.5));
+      const angle=Math.atan2(right.y-left.y,right.x-left.x)*180/Math.PI+(entry.reverse?180:0);
+      entry.arrow.setAttribute('transform',`translate(${point.x} ${point.y}) rotate(${angle})`);
+      entry.moving.setAttribute('stroke-dashoffset',String(-Math.max(0,distance-10)));
+    }
+  };
+
+  const explanation = e('details', '', 'flow-explanation');
+  explanation.append(e('summary', l('Chi tiết nguồn & chuyển động', 'Source & motion details')), motionStatus,
+    p(l('Sơ đồ theo hãng hiện đường đã báo, chưa có công suất riêng trên từng đường. Sơ đồ nhà máy hiện chiều tại từng nhánh đo. Số đo thiếu hoặc hết hạn dừng chuyển động.',
+      'The vendor diagram lists reported paths without per-path wattage. The plant diagram shows only the direction at each measurement port. Missing or expired readings stop motion.'), 'small muted'));
   root.append(
-    div('toolbar', summary, div('row', mode, motion, full)),
-    viewPicker,
+    div('toolbar flow-toolbar', div('flow-snapshot-heading', summary, sampleTime), div('row flow-actions', latest, mode, motion)),
+    receiptStatus,
+    viewPicker, scopeControls,
     div('power-flow-viewport', stage, inspector),
-    div('power-flow-legend', ...nodes.map(n => div(`row ${n.wire.getAttribute('class').split(' ')[1]}`, e('span', '●'), e('span', n.label)))),
-    p(l('Mũi tên thể hiện chiều công suất; không suy ra điện từ nguồn nào cấp riêng cho từng tải. Số đo thiếu hoặc hết hạn dừng chuyển động. EPS là công suất đo, không xác nhận khả năng dự phòng.',
-      'Arrows show power direction, not source-to-load allocation or electrical wiring. Missing or expired readings stop motion. EPS power does not certify backup readiness.'), 'small muted')
+    graphSummary, inverterPrompt,
+    div('power-flow-legend', ...nodes.map(n => n.legend)),
+    options.openTopology ? div('flow-context-actions',
+      btn(l('Sơ đồ đấu nối', 'Wiring diagram'), options.openTopology, 'link'), explanation) : explanation
   );
   root.refresh();
   outer.append(root);
+  if (selectedView==='inverter' && !options.deviceScope) root.startScope = selectScope;
   return outer;
 }

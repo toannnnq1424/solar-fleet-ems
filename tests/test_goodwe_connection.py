@@ -114,15 +114,47 @@ def test_invalid_input_never_persists_or_leaks_password(local, change):
     assert not ctl.store.list("integration")
 
 
-def test_failed_login_no_save_or_host_fallback(local, monkeypatch):
+@pytest.mark.parametrize(("vendor_code", "error"), [
+    ("C0602", "goodwe_authentication_failed"),
+    ("100004", "goodwe_login_request_rejected"),
+])
+def test_failed_login_no_save_or_host_fallback(local, monkeypatch, vendor_code, error):
     client, ctl = local
     headers = login(local)
     calls, clients = transport(monkeypatch, ctl, lambda req: httpx.Response(
-        200, json={"code": "C0602", "msg": CREDENTIALS["password"]}))
+        200, json={"code": vendor_code, "msg": CREDENTIALS["password"]}))
     response = client.post("/api/connections/goodwe", json=BODY, headers=headers)
     assert response.status_code == 400
+    assert response.json() == {"detail": error}
     assert CREDENTIALS["password"] not in response.text
     assert not ctl.store.list("integration") and clients[0].is_closed and len(calls) == 1
+
+
+
+def test_check_rejected_goodwe_sign_in_is_scoped_to_the_selected_account(local, monkeypatch):
+    client, ctl = local
+    headers = login(local)
+    config = {**CONFIG, "id": "fixture-goodwe", "vendor": "GoodWe", "enabled": True}
+    ctl.store.put("integration", config["id"], config)
+    ctl.store.put("integration", "fixture-sve", {"id": "fixture-sve", "vendor": "SVE", "enabled": True})
+    ctl.vault.put(config["id"], CREDENTIALS)
+    calls, _ = transport(monkeypatch, ctl, lambda req: httpx.Response(
+        200, json={"code": "100004", "msg": CREDENTIALS["password"]}))
+    response = client.post(f"/api/integrations/{config['id']}/check", json={}, headers=headers)
+    assert response.status_code == 200
+    result = response.json()
+    assert result["state"] == "FAILED"
+    assert result["vendor_diagnostic"] == {
+        "operation": "AUTHENTICATION", "stage": "BUSINESS_RESPONSE", "http_status": 200,
+        "vendor_code": "100004", "code_state": "PRESENT",
+    }
+    assert {row["key"]: row["state"] for row in result["checks"]} == {
+        "api": "PASS", "authentication": "FAILED", "plants": "NOT_CHECKED",
+        "devices": "NOT_CHECKED", "sample": "NOT_CHECKED", "control": "NOT_COMMISSIONED",
+    }
+    assert len(calls) == 1 and calls[0].url.path == LOGIN
+    assert ctl.store.get("connection_check", "fixture-sve") is None
+    assert CREDENTIALS["password"] not in response.text and not ctl.store.commands()
 
 
 def test_reconnect_revision_duplicate_and_csrf(local, monkeypatch):

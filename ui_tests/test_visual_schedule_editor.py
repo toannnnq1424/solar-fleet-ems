@@ -135,6 +135,10 @@ def test_report_panels_use_real_channels_and_legend_toggle(browser_page):
     }))
     page.goto(origin+'/#reports/analytics')
     expect(page.locator('.report-mini-grid > .card')).to_have_count(4)
+    breakdown = page.get_by_text('Metric breakdown', exact=True)
+    expect(page.get_by_role('img', name='Grid energy exchange', exact=True)).not_to_be_visible()
+    breakdown.press('Enter')
+    expect(page.get_by_role('img', name='Grid energy exchange', exact=True)).to_be_visible()
     plot=page.locator('.report-main-plot')
     expect(plot.locator('.energy-bar,.energy-point')).to_have_count(3)
     expect(page.get_by_role('img',name='Daily battery cycles',exact=True).locator('rect')).to_have_count(0)
@@ -148,6 +152,23 @@ def test_report_panels_use_real_channels_and_legend_toggle(browser_page):
     for width in (1024,430):
         page.set_viewport_size({'width':width,'height':1000})
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth+1')
+
+
+def test_empty_verified_reports_are_compact_without_hiding_exports(browser_page):
+    page, origin = browser_page
+    login(page,origin,'ui-admin')
+    page.route('**/api/reports/analytics/summary?*',lambda route:route.fulfill(json={}))
+    page.route('**/api/reports/analytics/timeseries?*',lambda route:route.fulfill(json={'main_chart':[]}))
+    page.goto(origin+'/#reports/analytics')
+    analysis=page.locator('.report-analysis')
+    expect(analysis.locator('summary').first).to_contain_text('Insufficient measurements')
+    expect(analysis.locator('.report-analysis-body')).to_be_hidden()
+    expect(page.get_by_role('heading',name='Export report',exact=True)).to_be_visible()
+    expect(page.get_by_role('heading',name='Report archive',exact=True)).to_be_visible()
+    analysis.locator('summary').first.click()
+    expect(analysis.locator('.report-analysis-body')).to_be_visible()
+    expect(page.get_by_label('Period',exact=True)).to_be_visible()
+    expect(page.locator('.report-mini-grid > .card')).to_have_count(4)
 
 
 def test_draft_validator_rejects_invalid_boundaries_and_values(browser_page):

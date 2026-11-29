@@ -41,6 +41,8 @@ def fixture_app(port=8767):
     httpx.AsyncHTTPTransport.handle_async_request = block_async
     httpx.HTTPTransport.handle_request = block_sync
     store = Store(":memory:")
+    # Automated UI runs never contact external basemap providers.
+    store.put("map_settings", "main", {"id": "main", "provider": "offline"})
     create_user(store, "ui-review", "LOCAL-UI-REVIEW-ONLY-2026", Role.ENGINEER, ["*"])
     create_user(store, "ui-admin", "LOCAL-UI-REVIEW-ONLY-2026", Role.ADMIN, ["*"])
     create_user(store, "ui-viewer", "LOCAL-UI-REVIEW-ONLY-2026", Role.VIEWER, ["*"])

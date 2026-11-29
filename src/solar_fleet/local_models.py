@@ -29,6 +29,13 @@ def private_ipv4(value: str) -> str:
     return str(address)
 
 
+def _remaining_seconds(deadline: float, error: str = "model poll exceeded freshness budget") -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError(error)
+    return remaining
+
+
 class ModelCollectionProfile(Model):
     agent_id: str = Field(min_length=1, max_length=100)
     device_id: str = Field(min_length=1, max_length=100)
@@ -38,7 +45,7 @@ class ModelCollectionProfile(Model):
     transport: Literal["modbus_tcp", "solarman_v5"]
     address: str
     port: int = Field(strict=True, ge=1, le=65535)
-    unit_id: int = Field(strict=True, ge=1, le=247)
+    unit_id: int = Field(strict=True, ge=0, le=247)
     logger_serial: int | None = Field(default=None, strict=True, ge=1, le=0xFFFFFFFF)
     inverter_model: str = Field(min_length=1, max_length=200)
     inverter_firmware: str = Field(min_length=1, max_length=200)
@@ -59,6 +66,12 @@ class ModelCollectionProfile(Model):
         selected = [f for f in profile.fields if f.id in self.field_ids]
         if any(f.decode.encoding == "ascii" for f in selected):
             raise ValueError("agent measurements must be numeric; preview identity strings in the inspector")
+        if profile.collection_model:
+            if (self.transport != "modbus_tcp" or self.unit_id != profile.unit_id_hint
+                    or self.logger_model.upper() != profile.collection_model or self.logger_serial is not None):
+                raise ValueError("model_transport_identity_mismatch")
+        elif self.unit_id == 0:
+            raise ValueError("unit_zero_requires_explicit_model_profile")
         if self.transport == "solarman_v5" and self.logger_serial is None:
             raise ValueError("SOLARMAN V5 requires an explicitly reviewed logger serial")
         return self
@@ -71,20 +84,21 @@ class ModbusTcpReader:
     Application Protocol V1.1b3 sections 6.3/6.4. No writes or discovery scans.
     """
 
-    def __init__(self, profile: ModelCollectionProfile, connector=None):
+    def __init__(self, profile: ModelCollectionProfile, connector=None, *, poll_deadline: float | None = None):
         connector = connector or socket.create_connection
-        self.socket = connector((profile.address, profile.port), timeout=profile.timeout_seconds)
-        self.unit = profile.unit_id
         self.timeout = profile.timeout_seconds
+        self.poll_deadline = poll_deadline
+        connect_timeout = self.timeout
+        if poll_deadline is not None:
+            connect_timeout = min(connect_timeout, _remaining_seconds(poll_deadline))
+        self.socket = connector((profile.address, profile.port), timeout=connect_timeout)
+        self.unit = profile.unit_id
         self.transaction = 0
 
     def _recv(self, size, deadline):
         chunks = bytearray()
         while len(chunks) < size:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("Modbus response deadline exceeded")
-            self.socket.settimeout(remaining)
+            self.socket.settimeout(_remaining_seconds(deadline, "Modbus response deadline exceeded"))
             part = self.socket.recv(size - len(chunks))
             if not part:
                 raise ValueError("truncated Modbus response")
@@ -97,7 +111,9 @@ class ModbusTcpReader:
         self.transaction = self.transaction % 65535 + 1
         frame = struct.pack(">HHHBBHH", self.transaction, 0, 6, self.unit, function, address, count)
         deadline = time.monotonic() + self.timeout
-        self.socket.settimeout(self.timeout)
+        if self.poll_deadline is not None:
+            deadline = min(deadline, self.poll_deadline)
+        self.socket.settimeout(_remaining_seconds(deadline, "Modbus request deadline exceeded"))
         self.socket.sendall(frame)
         tx, protocol, length, unit = struct.unpack(">HHHB", self._recv(7, deadline))
         if (tx, protocol, unit) != (self.transaction, 0, self.unit) or not 2 <= length <= 254:
@@ -143,17 +159,22 @@ class SolarmanReader:
 def collect_model(config: ModelCollectionProfile, factory=None) -> list[dict]:
     profile = get_profile(config.profile_id, config.profile_digest)
     read_plan = plan(profile, config.field_ids)
-    started = time.monotonic()
+    poll_deadline = time.monotonic() + config.max_poll_seconds
     timestamp = utcnow().isoformat()  # oldest acquisition time, never manufacture fresh backfill
-    factory = factory or (ModbusTcpReader if config.transport == "modbus_tcp" else SolarmanReader)
-    reader = factory(config)
+    if factory is not None:
+        reader = factory(config)
+    elif config.transport == "modbus_tcp":
+        reader = ModbusTcpReader(config, poll_deadline=poll_deadline)
+    else:
+        reader = SolarmanReader(config)
     readings = []
     try:
         for index, block in enumerate(read_plan.blocks):
             if index and config.request_delay_seconds:
+                # Stop before waiting when the required pacing would exhaust the poll.
+                _remaining_seconds(poll_deadline - config.request_delay_seconds)
                 time.sleep(config.request_delay_seconds)
-            if time.monotonic() - started >= config.max_poll_seconds:
-                raise TimeoutError("model poll exceeded freshness budget")
+            _remaining_seconds(poll_deadline)
             values = reader.read(block.function, block.address, block.count)
             if not isinstance(values, list) or len(values) != block.count:
                 raise ValueError("incomplete model read")
@@ -161,11 +182,11 @@ def collect_model(config: ModelCollectionProfile, factory=None) -> list[dict]:
                 readings.append(
                     RegisterReading(function=block.function, address=block.address + offset, value=value)
                 )
-        if time.monotonic() - started > config.max_poll_seconds:
-            raise TimeoutError("model poll exceeded freshness budget")
+        _remaining_seconds(poll_deadline)
         results = decode(profile, config.field_ids, readings)
         if any(r["quality"] != "UNVERIFIED" or not isinstance(r["value"], (int, float)) for r in results):
             raise ValueError("invalid or missing model values; poll was not queued")
+        _remaining_seconds(poll_deadline)
         return [
             {
                 "device_id": config.device_id,

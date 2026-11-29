@@ -20,5 +20,8 @@ work/
 *.pem
 *.key
 scratch/
+# Restricted internal reference retained locally.
+/src/solar_fleet/vendor/predbat/
+/src/solar_fleet/data/licenses/predbat-License.md
 .DS_Store
 *.DS_Store

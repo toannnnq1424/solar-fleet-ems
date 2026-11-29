@@ -6,6 +6,8 @@ proof that another account has write grants or that its logger has the same sema
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal
@@ -95,15 +97,18 @@ class IntentContract(Model):
         return self
 
 
-class ControlProfile(Model):
+class ControlDefinition(Model):
+    """Versioned, reusable compatibility contract; grants no device access."""
     id: str = Field(min_length=1, max_length=160)
     version: str = Field(min_length=1, max_length=80)
     adapter_version: str = Field(min_length=1)
     vendor_api_version: str = Field(min_length=1)
     identity: DeviceIdentity
     transport: str = Field(min_length=1)
-    acceptance: AcceptanceRecord
     contracts: list[IntentContract] = Field(min_length=1)
+    # Optional pin for adapter-specific wire mappings. Included in the shared
+    # definition digest so changing addresses also invalidates old acceptance.
+    compilation_digest: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
     @model_validator(mode="after")
     def exact_identity(self):
@@ -124,6 +129,28 @@ class ControlProfile(Model):
             raise ValueError("duplicate_profile_intent")
         return self
 
+    @property
+    def digest(self) -> str:
+        encoded = json.dumps(self.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(encoded.encode()).hexdigest()
+
+
+class ControlBinding(Model):
+    """Per-device acceptance pinned to the exact shared definition contents."""
+
+    id: str = Field(min_length=1, max_length=160)
+    version: str = Field(min_length=1, max_length=80)
+    definition_id: str = Field(min_length=1, max_length=160)
+    definition_version: str = Field(min_length=1, max_length=80)
+    definition_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    acceptance: AcceptanceRecord
+
+
+class ControlProfile(ControlDefinition):
+    """Backward-compatible packaged profile and defensive resolved view."""
+
+    acceptance: AcceptanceRecord
+
     def matches(self, device: Device) -> bool:
         return (
             device.identity == self.identity
@@ -135,29 +162,95 @@ class ControlProfile(Model):
 
 @dataclass
 class ProfileRegistry:
-    _profiles: dict[str, ControlProfile] = field(default_factory=dict)
+    _definitions: dict[tuple[str, str], ControlDefinition] = field(default_factory=dict)
+    _bindings: dict[str, ControlBinding] = field(default_factory=dict)
+    _by_device: dict[tuple[str, str, str], tuple[str, ...]] = field(default_factory=dict)
     _revoked: set[str] = field(default_factory=set)
+    _revoked_definitions: set[tuple[str, str]] = field(default_factory=set)
+
+    def fork(self) -> ProfileRegistry:
+        """Stage atomically; owned snapshots are never exposed or mutated."""
+        return ProfileRegistry(dict(self._definitions), dict(self._bindings), dict(self._by_device),
+                               set(self._revoked), set(self._revoked_definitions))
+
+    def counts(self) -> dict[str, int]:
+        return {"definitions": len(self._definitions), "bindings": len(self._bindings)}
+
+    def register_definition(self, definition: ControlDefinition, *, vendor: str, adapter_version: str):
+        definition = ControlDefinition.model_validate(definition.model_dump(mode="json"))
+        key = (definition.id, definition.version)
+        if key in self._definitions:
+            raise ValueError("duplicate_control_definition")
+        if definition.identity.vendor != vendor or definition.adapter_version != adapter_version:
+            raise ValueError("profile_adapter_version_mismatch")
+        self._definitions[key] = definition
+
+    def bind(self, binding: ControlBinding, *, vendor: str, adapter_version: str):
+        binding = ControlBinding.model_validate(binding.model_dump(mode="json"))
+        if binding.id in self._bindings:
+            raise ValueError("duplicate_control_profile")
+        definition = self._definitions.get((binding.definition_id, binding.definition_version))
+        if definition is None:
+            raise ValueError("control_definition_not_found")
+        if definition.identity.vendor != vendor or definition.adapter_version != adapter_version:
+            raise ValueError("profile_adapter_version_mismatch")
+        if definition.digest != binding.definition_digest:
+            raise ValueError("control_definition_digest_mismatch")
+        acceptance = binding.acceptance
+        key = (acceptance.device_id, acceptance.integration_id, acceptance.vendor_device_id)
+        self._bindings[binding.id] = binding
+        self._by_device[key] = (*self._by_device.get(key, ()), binding.id)
 
     def register(self, profile: ControlProfile, *, vendor: str, adapter_version: str):
-        # Revalidate even a model constructed with model_construct/model_copy.
+        """Import legacy profile without duplicating its contract per serial."""
         profile = ControlProfile.model_validate(profile.model_dump(mode="json"))
-        if profile.id in self._profiles:
+        if profile.id in self._bindings:
             raise ValueError("duplicate_control_profile")
         if profile.identity.vendor != vendor or profile.adapter_version != adapter_version:
             raise ValueError("profile_adapter_version_mismatch")
-        self._profiles[profile.id] = profile
+        payload = profile.model_dump(mode="json", exclude={"id", "acceptance"})
+        fingerprint = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        definition = ControlDefinition(id=f"legacy-{fingerprint}", **payload)
+        key = (definition.id, definition.version)
+        binding = ControlBinding(
+            id=profile.id, version=profile.version, definition_id=definition.id,
+            definition_version=definition.version, definition_digest=definition.digest,
+            acceptance=profile.acceptance,
+        )
+        if key in self._definitions and self._definitions[key] != definition:
+            raise ValueError("control_definition_conflict")
+        self._definitions.setdefault(key, definition)
+        self.bind(binding, vendor=vendor, adapter_version=adapter_version)
 
     def revoke(self, profile_id: str):
-        if profile_id not in self._profiles:
+        if profile_id not in self._bindings:
             raise SafetyError("control_profile_not_found")
         self._revoked.add(profile_id)
 
+    def revoke_definition(self, definition_id: str, version: str):
+        key = (definition_id, version)
+        if key not in self._definitions:
+            raise SafetyError("control_definition_not_found")
+        self._revoked_definitions.add(key)
+
+    def _candidates(self, device: Device):
+        key = (device.id, device.integration_id, device.vendor_id)
+        for binding_id in self._by_device.get(key, ()):
+            binding = self._bindings[binding_id]
+            definition = self._definitions[(binding.definition_id, binding.definition_version)]
+            if device.identity == definition.identity:
+                yield binding, definition
+
     def candidates(self, device: Device):
-        return [p for p in self._profiles.values() if p.matches(device)]
+        # Compatibility views cannot mutate registered contracts or acceptances.
+        return [ControlProfile.model_validate({**definition.model_dump(mode="json"),
+                    "id": binding.id, "version": binding.version,
+                    "acceptance": binding.acceptance.model_dump(mode="json")})
+                for binding, definition in self._candidates(device)]
 
     def resolve(self, device: Device, intent: str, *, now=None) -> Capability | None:
         now = now or utcnow()
-        matches = [(p, c) for p in self.candidates(device) for c in p.contracts if c.intent == intent]
+        matches = [(b, d, c) for b, d in self._candidates(device) for c in d.contracts if c.intent == intent]
         if not matches:
             return None
         if len(matches) != 1:
@@ -168,12 +261,14 @@ class ProfileRegistry:
                 transport="UNKNOWN",
                 reason="ambiguous_control_profile",
             )
-        profile, contract = matches[0]
-        acceptance = profile.acceptance
+        binding, definition, contract = matches[0]
+        acceptance = binding.acceptance
         reason = "commissioned_exact_contract"
         active = True
-        if profile.id in self._revoked:
+        if binding.id in self._revoked:
             active, reason = False, "control_profile_revoked"
+        elif (definition.id, definition.version) in self._revoked_definitions:
+            active, reason = False, "control_definition_revoked"
         elif not acceptance.accepted_at <= now < acceptance.expires_at:
             active, reason = False, "control_acceptance_expired_or_future"
         elif contract.semantics != "exact":
@@ -185,29 +280,37 @@ class ProfileRegistry:
             else "UNSUPPORTED"
             if contract.semantics == "unsupported"
             else "UNKNOWN",
-            identity=device.identity,
+            identity=device.identity.model_copy(deep=True),
             semantic_match="exact"
             if contract.semantics == "exact"
             else "unsupported"
             if contract.semantics == "unsupported"
             else "approximate",
-            evidence_ids=acceptance.evidence_ids,
+            evidence_ids=list(acceptance.evidence_ids),
             evidence_grade=acceptance.evidence_grade,
-            constraints=contract.constraints,
+            constraints={k: v.model_copy(deep=True) for k, v in contract.constraints.items()},
             required_role=contract.required_role,
             required_permission=contract.required_permission,
             hardware_verified=active,
-            transport=profile.transport,
+            transport=definition.transport,
             reason=reason,
-            readback_fields=contract.readback_fields,
-            adapter_version=profile.adapter_version,
-            vendor_api_version=profile.vendor_api_version,
+            readback_fields=list(contract.readback_fields),
+            adapter_version=definition.adapter_version,
+            vendor_api_version=definition.vendor_api_version,
             last_verified_date=acceptance.accepted_at.isoformat(),
-            profile_id=profile.id,
-            profile_version=profile.version,
+            profile_id=binding.id,
+            profile_version=binding.version,
             acceptance_id=acceptance.id,
             acceptance_expires_at=acceptance.expires_at,
         )
+
+    def definition_digest_for(self, device: Device, intent: str) -> str | None:
+        """Exact active accepted definition, without exposing mutable internals."""
+        capability = self.resolve(device, intent)
+        if capability is None or capability.state != "VERIFIED":
+            return None
+        binding = self._bindings[capability.profile_id]
+        return self._definitions[(binding.definition_id, binding.definition_version)].digest
 
     def explain(self, device: Device):
         rows = []

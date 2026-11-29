@@ -1,6 +1,6 @@
 """Empty reference layouts and explicit user input; simulator-only workflows."""
 
-from conftest import login
+from conftest import login, select_control_function
 from playwright.sync_api import expect
 from test_planning_editor import open_editor
 
@@ -88,16 +88,30 @@ def test_all_new_compositions_reflow_and_have_spaced_fields(browser_page):
                                 ("operations/main/schedules", ".schedule-week-grid"),
                                 ("reports/main/sources", ".source-settings-row"),
                                 ("incidents/main", ".incident-charts"),
-                                ("operations/main/control", ".control-tile-grid")]:
+                                ("operations/main/control", ".control-primary"),
+                                ("reports/analytics", ".report-aside")]:
             page.goto(origin + "/#" + route)
             expect(page.locator(selector).first).to_be_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth + 1"), (route, width)
-    page.goto(origin + "/#reports/analytics")
-    fields = page.locator(".report-aside label.field")
-    expect(fields).to_have_count(2)
-    first, second = fields.nth(0).bounding_box(), fields.nth(1).bounding_box()
-    assert second["y"] - (first["y"] + first["height"]) >= 14
+            if route == "operations/main/control":
+                select_control_function(page, "SET_MAX_CHARGE_CURRENT")
+                expect(page.get_by_role("button", name="Xem trước thay đổi", exact=True)).to_be_visible()
+                page.keyboard.press("Escape")
+                expect(page.locator(".control-diagnostics")).not_to_have_attribute("open", "")
+            if route == "reports/analytics":
+                # Export data source is now a third, independent field.
+                fields = page.locator(".report-aside label.field")
+                expect(fields).to_have_count(3)
+                expect(page.get_by_label("Nguồn tệp xuất", exact=True)).to_have_value("VERIFIED_MEASUREMENTS")
+                expect(page.get_by_label("Định dạng", exact=True)).to_have_value("csv")
+                expect(page.get_by_label("Kèm chi phí mua điện ước tính", exact=True)).to_have_value("no")
+                for index in range(1, 3):
+                    expect(fields.nth(index - 1)).to_be_visible()
+                    expect(fields.nth(index)).to_be_visible()
+                    first, second = fields.nth(index - 1).bounding_box(), fields.nth(index).bounding_box()
+                    assert second["y"] - (first["y"] + first["height"]) >= 8, (route, width, index)
     assert not errors
+    assert page.request.get(origin + "/api/commands").json() == []
 
 
 def test_onboarding_steps_never_claim_completed_discovery(browser_page):
@@ -114,13 +128,13 @@ def test_onboarding_steps_never_claim_completed_discovery(browser_page):
     assert page.request.get(origin + "/api/commands").json() == []
 
 
-def test_empty_journal_keeps_columns_and_detail_panel(browser_page):
+def test_empty_journal_keeps_columns_without_vacant_detail_panel(browser_page):
     page, origin = browser_page
     login(page, origin, "ui-admin")
     page.goto(origin + "/#operations/main/journal")
     expect(page.locator('.journal-table thead th')).to_have_count(12)
-    expect(page.locator('.journal-table tbody')).to_contain_text('No command logs match')
-    expect(page.locator('.journal-drawer-pane')).to_contain_text('Command details')
+    expect(page.locator('.journal-table tbody')).to_contain_text('No commands recorded in this scope')
+    expect(page.locator('.journal-drawer-pane')).to_be_hidden()
     expect(page.locator('.journal-pagination-bar button')).to_have_count(2)
     for button in page.locator('.journal-pagination-bar button').all():
         expect(button).to_be_disabled()
@@ -129,7 +143,8 @@ def test_empty_journal_keeps_columns_and_detail_panel(browser_page):
 def test_journal_does_not_invent_actor_vendor_or_replace_zero(browser_page):
     page, origin = browser_page
     login(page, origin, "ui-admin")
-    command = {"id": "SYNTHETIC-UI-ONLY", "intent": "SET_EXPORT_LIMIT", "command_name": "Export limit",
+    command = {"id": "SYNTHETIC-UI-ONLY", "intent": "SET_EXPORT_LIMIT",
+               "command_name": "Giới hạn công suất phát", "command_name_en": "Export limit",
                "old_value": 0, "new_value": 0, "status": "PENDING", "verification_status": "UNKNOWN"}
     page.route('**/api/journal/commands?*', lambda route: route.fulfill(json={
         "items": [command], "total_items": 1, "total_pages": 1, "current_page": 1}))
@@ -139,11 +154,14 @@ def test_journal_does_not_invent_actor_vendor_or_replace_zero(browser_page):
     row = page.locator('.journal-table tbody tr').first
     expect(row.locator('td').nth(5)).to_have_text('0')
     expect(row.locator('td').nth(6)).to_have_text('0')
+    expect(row.locator('td').nth(2)).to_have_text('—')
+    expect(row.locator('td').nth(3)).to_have_text('—')
     expect(row.locator('td').nth(7)).to_have_text('—')
     expect(row.locator('td').nth(10)).to_have_text('—')
     expect(page.locator('.drawer-title')).to_have_text('Export limit')
     expect(page.locator('.journal-drawer-pane')).not_to_contain_text('Deye')
     expect(page.locator('.journal-workspace-root')).not_to_contain_text('Nguyễn Văn A')
+    assert page.request.get(origin + "/api/commands").json() == []
 
 
 def test_deep_screens_keep_empty_structure_and_honest_labels(browser_page):
@@ -151,10 +169,12 @@ def test_deep_screens_keep_empty_structure_and_honest_labels(browser_page):
     login(page, origin, "ui-admin")
     page.goto(origin + '/#devices/main')
     page.get_by_role('button', name='Device parameters', exact=True).click()
-    expect(page.locator('.plant-card-title').first).to_be_visible()
+    expect(page.get_by_label('Equipment parameters to inspect', exact=True)).to_be_visible()
+    expect(page.get_by_role('heading', name='Parameter groups', exact=True)).to_be_visible()
+    expect(page.locator('.native-parameter-group')).not_to_have_count(0)
     expect(page.locator('#content')).not_to_contain_text('[object Object]')
     page.goto(origin + '/#plants/main')
-    page.get_by_role('button', name='Regions & Clusters', exact=True).click()
+    page.get_by_role('tab', name='Regions & Clusters', exact=True).click()
     expect(page.locator('.region-summary .card')).to_have_count(3)
     expect(page.locator('#content')).not_to_contain_text('null%')
     expect(page.locator('.loss-breakdown-bar')).to_have_count(0)
@@ -183,7 +203,11 @@ def test_week_grid_uses_saved_boundaries_and_marks_overlaps(browser_page):
         {day:2,start:'06:00',end:'11:00',mode:'hold'},
         {day:2,start:'06:00',end:'11:00',mode:'discharge'},
         {day:7,start:'00:00',end:'02:00',mode:'charge'}];
-      const n=scheduleWeekGrid({e,div},slots,days);
+      const select=(options,value)=>{const n=e('select');for(const [key,label] of options){
+        const opt=e('option',label);opt.value=key;n.append(opt);
+      }n.value=value;return n;};
+      const field=(label,control)=>{const n=e('label',label);n.append(control);return n;};
+      const n=scheduleWeekGrid({e,div,select,field},slots,days);
       return {bands:[...n.querySelectorAll('tbody th')].map(e=>e.textContent),
         slots:n.querySelectorAll('.week-slot').length,
         text:n.textContent,empty:n.querySelectorAll('.week-empty').length};

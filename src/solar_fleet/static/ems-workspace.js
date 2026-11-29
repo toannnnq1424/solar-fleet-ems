@@ -4,26 +4,44 @@ import { l, t, date, number } from "./i18n.js";
 import { calculationFields } from "./calculation-fields.js";
 import { metricTiles } from './ui-visuals.js';
 import { ruleOverview } from './rule-overview.js';
+import { equipmentCatalog } from './equipment-labels.js';
 
 export async function renderEmsWorkspace(ui) {
   const {state, div, e, p, btn, badge, card, table, select, field, notice, api, go, operator, ruleForm, showDialog, raw} = ui;
   const root = div("stack ems-workspace-root");
-  root.append(div("form-actions",
+  const equipment = equipmentCatalog(state.fleet.devices || [], state.fleet.sites || []);
+  const equipmentById = new Map(equipment.map(entry => [entry.device.id, entry]));
+  const disclosure = (title, className, ...content) => {
+    const details = e('details', '', `workspace-disclosure ${className}`);
+    details.append(e('summary', title), div('workspace-disclosure-body', ...content));
+    return details;
+  };
+  const rules = (state.ops.rule||[]).filter(r=>!state.site||r.site_id===state.site);
+  const toolbar = div('form-actions ems-toolbar');
+  if(operator()) toolbar.append(btn(l("+ Tạo quy tắc nháp","+ Create draft rule"),ruleForm,"primary"));
+  toolbar.append(
     btn(l("Triển khai nhiều thiết bị","Fleet rollout"),()=>go("operations","","rollouts")),
     btn(l("Lịch / TOU","Schedules / TOU"),()=>go("operations","schedules")),
-    btn(l("Nhật ký lệnh","Command journal"),()=>go("operations","journal"))));
-  root.append(notice(
-    "Điều độ yêu cầu lịch sử đo đã xác minh và cấu hình pin, giá điện rõ ràng. Kết quả chỉ là ước tính, không phát lệnh; chưa tính hóa đơn EVN hoặc phạt phản kháng.",
-    "Dispatch requires verified history and explicit battery and tariff configuration. Results are advisory only, not commands, EVN bills or reactive-energy penalties."
-  ));
-
-  if(operator()) root.append(div('form-actions',btn(l("+ Tạo quy tắc nháp","+ Create draft rule"),ruleForm,"primary")));
+    btn(l("Nhật ký lệnh","Command journal"),()=>go("operations","journal")));
+  root.append(div('ems-action-panel', toolbar,
+    p(l('Chỉ tham khảo · không tự gửi lệnh thiết bị.', 'Advisory only · no automatic equipment commands.'), 'notice ems-advisory-status'),
+    p(rules.length
+      ? (operator() ? l('Chọn quy tắc để đánh giá số đo hiện tại.', 'Select a rule to evaluate current readings.')
+        : l('Chọn quy tắc để xem điều kiện và đề xuất.', 'Select a rule to inspect conditions and proposals.'))
+      : (operator() ? l('Tạo quy tắc nháp để bắt đầu.', 'Create a draft rule to get started.')
+        : l('Chưa có quy tắc được lưu.', 'No saved rules.')), 'ems-next-action')),
+    disclosure(l('Điều kiện tính toán', 'Calculation requirements'), 'ems-guidance',
+      p(l('Điều độ yêu cầu lịch sử đo đã xác minh và cấu hình pin, giá điện rõ ràng. Kết quả chỉ là ước tính, không phát lệnh; chưa tính hóa đơn EVN hoặc phạt phản kháng.',
+        'Dispatch requires verified history and explicit battery and tariff configuration. Results are advisory only, not commands, EVN bills or reactive-energy penalties.'))));
 
   // 1. OPERATING RULES
-  const rules = (state.ops.rule||[]).filter(r=>!state.site||r.site_id===state.site);
   root.append(metricTiles(ui,[['settings',l('Quy tắc đã lưu','Saved rules'),rules.length],
     ['calendar',l('Lịch đã lưu','Saved schedules'),(state.ops.schedule||[]).filter(r=>!state.site||r.site_id===state.site).length,'','purple'],
     ['clock',l('Lượt đánh giá đã lưu','Recorded evaluations'),(state.ops.rule_run||[]).filter(r=>!state.site||r.site_id===state.site).length,'','green']]));
+  const ruleStates = new Map();
+  for (const rule of rules) ruleStates.set(rule.state, (ruleStates.get(rule.state) || 0) + 1);
+  if (ruleStates.size) root.append(div('form-actions ems-rule-states', ...[...ruleStates].map(([status, count]) =>
+    badge(`${status ? t(status) : l('Chưa rõ trạng thái', 'State unavailable')} · ${count}`, 'gray'))));
   const workGrid=div('ems-reference-grid');root.append(workGrid);
   root.insertBefore(ruleOverview(ui,rules),workGrid);
 
@@ -31,7 +49,9 @@ export async function renderEmsWorkspace(ui) {
   workGrid.append(card(l("Lịch sử đánh giá","Evaluation history"),table([l("Quy tắc","Rule"),l("Thời điểm","Time"),l("Kết quả điều kiện","Condition state")],
     runs.map(r=>[rules.find(s=>s.id===r.rule_id)?.name||r.rule_id,date(r.evaluated_at),r.condition_state]))));
 
-  workGrid.append(dispatchPlanCard(ui));
+  const planning = dispatchPlanCard(ui, {compactHelp: true});
+  planning.classList.add('ems-planning');
+  workGrid.append(planning);
 
   // 3. EVN TARIFF & CIRCULAR 15 POWER FACTOR ANALYSIS
   const tariffContainer = div("stack");
@@ -45,8 +65,10 @@ export async function renderEmsWorkspace(ui) {
     try {
       const data = await api(`/sites/${encodeURIComponent(currentSiteId)}/tariff-analysis`);
       tariffContainer.replaceChildren(
-        p(l("Ước tính từ công suất quan sát và giá khai báo, không phải hóa đơn. Không tính khoảng thiếu giá hoặc vượt ranh giới giá; chưa gồm thuế, phí, phản kháng.",
-          "Estimate from observed power and declared rates, not a bill. Missing or unaligned tariff intervals excluded; taxes, fees and reactive energy excluded.")),
+        p(l('Chỉ là ước tính · không phải hóa đơn.', 'Estimate only · not a bill.'), 'ems-tariff-status'),
+        disclosure(l('Giới hạn ước tính', 'Estimate limits'), 'ems-tariff-limits',
+          p(l("Ước tính từ công suất quan sát và giá khai báo, không phải hóa đơn. Không tính khoảng thiếu giá hoặc vượt ranh giới giá; chưa gồm thuế, phí, phản kháng.",
+            "Estimate from observed power and declared rates, not a bill. Missing or unaligned tariff intervals excluded; taxes, fees and reactive energy excluded."))),
         table([l("Chỉ số", "Metric"), l("Giá trị", "Value")], [
           [l("Điện nhập đo được (kWh)", "Observed import (kWh)"), number(data.observed_import_kwh)],
           [l("Độ phủ dữ liệu", "Observation coverage"), `${number(data.coverage * 100)}%`],
@@ -67,8 +89,10 @@ export async function renderEmsWorkspace(ui) {
   });
 
   tariffCard.append(
-    p(l("Cần chọn công tơ thanh toán. Chưa tính tiền điện hoặc xác nhận tuân thủ phản kháng khi thiếu biểu giá và dữ liệu phù hợp.",
-      "An explicit billing meter is required. Missing tariffs or observations cannot establish bills or reactive-energy compliance.")),
+    p(l('Chọn nhà máy để đọc điện nhập.', 'Select a plant to read import observations.'), 'field-help'),
+    disclosure(l('Yêu cầu công tơ và biểu giá', 'Meter and tariff requirements'), 'ems-tariff-requirements',
+      p(l("Cần chọn công tơ thanh toán. Chưa tính tiền điện hoặc xác nhận tuân thủ phản kháng khi thiếu biểu giá và dữ liệu phù hợp.",
+        "An explicit billing meter is required. Missing tariffs or observations cannot establish bills or reactive-energy compliance."))),
     loadTariffBtn,
     tariffContainer
   );
@@ -83,35 +107,67 @@ export async function renderEmsWorkspace(ui) {
     if(!ids.length) {result.replaceChildren(p(l("Chưa có nhà máy.","No plants.")));return;}
     const data = await api('/ems/batch-assess',{site_ids:ids,intents:[intent.value]});
     result.replaceChildren(table([t('plants'),t('status'),l('Thiết bị / lý do','Device / reason')],data.sites.map(s=>[
-      s.name,s.status,s.targets.map(d=>d.device_id+': '+d.state+' · '+d.reason).join('; ')||l('Chưa có thiết bị','No devices')])));
+      s.name,s.status,s.targets.length ? div('stack', ...s.targets.map(d=>div('stack gap-sm',
+        e('strong', equipmentById.get(d.device_id)?.label || l('Thiết bị không còn trong danh mục','Equipment no longer in inventory')),
+        badge(d.state), disclosure(l('Lý do đánh giá', 'Assessment reason'), 'ems-assessment-reason', p(d.reason)))))
+        : l('Chưa có thiết bị','No devices')])));
   });
   workGrid.append(card(l("Tương thích đa hãng","Multi-vendor compatibility"),field(l("Chức năng","Intent"),intent),assess,result));
 
   // 5. HISTORICAL BASELINE FORECAST
-  const forecastDevices = (state.fleet.devices || []).filter(d => !state.site || d.site_id === state.site);
-  const forecastDevice = select(forecastDevices.map(d => [
-    d.id,
-    `${d.name || d.vendor_id || l("Biến tần", "Inverter")} · ${d.brand || d.vendor || "Solar"} (${d.serial || d.vendor_id || d.id.slice(0, 8)})`
+  const forecastDevices = equipment.filter(entry => !state.site || entry.device.site_id === state.site);
+  const forecastDevice = select(forecastDevices.map(entry => [
+    entry.device.id,
+    [entry.label, entry.site, entry.vendor].filter(Boolean).join(' · ')
   ]));
   const forecastResult = div("stack");
+  const feedback = e('input'); feedback.type = 'checkbox';
+  const feedbackLabel = e('label', '', 'row');
+  feedbackLabel.append(feedback, e('span', l('Hiệu chỉnh tải giờ hiện tại bằng số đo mới', 'Blend current-hour load with fresh readings')));
+  feedback.addEventListener('change', () => forecastResult.replaceChildren());
+  forecastDevice.addEventListener('change', () => forecastResult.replaceChildren());
+  const forecastStatus = code => new Map(Object.entries({
+    COLD_START: l('Chưa đủ lịch sử để dự báo', 'Insufficient history for a baseline'),
+    SINGLE_VERIFIED_SOURCE_REQUIRED: l('Cần một nguồn đo đã xác minh', 'One verified measurement source required'),
+    CONFLICTING_OBSERVATIONS: l('Số đo mâu thuẫn, chưa thể dự báo', 'Conflicting readings; baseline unavailable'),
+    STALE_TRAINING_DATA: l('Dữ liệu học đã cũ', 'Training observations are stale'),
+    BASELINE_ONLY: l('Ước tính tham khảo theo lịch sử', 'Advisory historical baseline'),
+  })).get(code) || l('Chưa xác định trạng thái dự báo', 'Baseline status unavailable');
+  const forecastBasis = code => new Map(Object.entries({
+    WEEKDAY_HOUR: l('Cùng thứ và giờ', 'Same weekday and hour'),
+    SAME_HOUR_FALLBACK: l('Cùng giờ của các ngày khác', 'Same hour on other days'),
+    NO_OBSERVATIONS: l('Chưa có số đo', 'No observations'),
+    LIVE_LOAD_BLEND: l('Hiệu chỉnh với tải đo gần nhất', 'Blended with latest load reading'),
+  })).get(code) || l('Chưa xác định cơ sở', 'Basis unavailable');
+  const forecastButton = btn(l("Tính dự báo 24 giờ", "Calculate 24-hour baseline"), async () => {
+    if (!forecastDevice.value) { forecastResult.replaceChildren(p(l("Chọn thiết bị trước.", "Choose a device first."))); return; }
+    forecastButton.disabled = forecastDevice.disabled = true;
+    forecastResult.replaceChildren(p(l('Đang tính dự báo…', 'Calculating baseline…')));
+    try {
+      const value = await api(`/devices/${encodeURIComponent(forecastDevice.value)}/forecast-baseline${feedback.checked ? '?feedback=true' : ''}`);
+      // Only canonical metrics belong in this presentation; vendor fields are not UI labels.
+      forecastResult.replaceChildren(...['pv_w', 'load_w'].filter(metric => value.metrics?.[metric]).map(metric => {
+        const data = value.metrics[metric];
+        return card(metric === 'pv_w' ? l('Công suất PV', 'PV power') : l('Công suất tải', 'Load power'),
+          p(`${forecastStatus(data.status)} · ${number(data.training_days)} ${l('ngày', 'dates')} · ${number(data.training_hours)} h`),
+          table([l('Giờ địa phương', 'Local time'), 'W', l('Cơ sở dự báo', 'Basis')], (data.points || []).map(point => [
+            date(point.local_time), point.value_w === null ? '—' : number(point.value_w), forecastBasis(point.method)])));
+      }));
+      if (!forecastResult.childElementCount) forecastResult.append(p(l('Chưa có dữ liệu dự báo.', 'No baseline data available.')));
+    } catch (err) { forecastResult.replaceChildren(p(err.message, 'bad')); }
+    finally { forecastButton.disabled = forecastDevice.disabled = false; }
+  }, 'primary');
   workGrid.append(card(l("Dự báo theo lịch sử", "Historical baseline forecast"),
-    p(l("Học theo ngày trong tuần và giờ từ dữ liệu W đã xác minh. Cần tối thiểu 3 ngày, 24 giờ đủ mẫu. Kết quả để tham khảo; không tự gửi lệnh.",
-      "Learn weekday/hour patterns from verified W observations. Requires at least 3 dates and 24 sufficiently sampled hours. Advisory results do not dispatch commands.")),
+    p(l('Dự báo tham khảo · không gửi lệnh thiết bị.', 'Advisory forecast · no equipment commands.'), 'field-help ems-forecast-status'),
+    disclosure(l('Yêu cầu dữ liệu dự báo', 'Baseline data requirements'), 'ems-forecast-requirements',
+      p(l("Học theo ngày trong tuần và giờ từ dữ liệu W đã xác minh. Cần tối thiểu 3 ngày, 24 giờ đủ mẫu. Kết quả để tham khảo; không tự gửi lệnh.",
+        "Learn weekday/hour patterns from verified W observations. Requires at least 3 dates and 24 sufficiently sampled hours. Advisory results do not dispatch commands."))),
     field(l("Thiết bị dự báo", "Forecast device"), forecastDevice),
-    btn(l("Tính dự báo 24 giờ", "Calculate 24-hour baseline"), async () => {
-      if (!forecastDevice.value) { forecastResult.replaceChildren(p(l("Chọn thiết bị trước.", "Choose a device first."))); return; }
-      try {
-        const value = await api(`/devices/${encodeURIComponent(forecastDevice.value)}/forecast-baseline`);
-        forecastResult.replaceChildren(...Object.entries(value.metrics).map(([metric, data]) => card(metric,
-          p(`${data.status} · ${data.training_days} ${l("ngày", "dates")} · ${data.training_hours} h`),
-          table([l("Giờ địa phương", "Local time"), "W", l("Cơ sở dự báo", "Basis")], data.points.map(point => [
-            date(point.local_time), point.value_w === null ? "—" : Math.round(point.value_w).toString(), point.method])))));
-      } catch (err) { forecastResult.replaceChildren(p(err.message, "bad")); }
-    }, "primary"), forecastResult));
+    feedbackLabel, forecastButton, forecastResult));
 
-  const engineering = e("details", "", "engineering-tools");
-  engineering.append(e("summary",l("Công cụ kỹ sư · tính toán tham khảo", "Engineering tools · advisory calculations")));
-  root.append(engineering);
+  const engineering = div('stack ems-engineering-body');
+  root.append(disclosure(l("Công cụ kỹ sư · tính toán tham khảo", "Engineering tools · advisory calculations"),
+    'engineering-tools', engineering));
 
   engineering.append(advisoryCalculator(ui, "Grid response estimate", "/grid-code/evaluate",
     "voltage_v, frequency_hz, current_power_kw; volt_watt, volt_var, freq_watt, protection"));

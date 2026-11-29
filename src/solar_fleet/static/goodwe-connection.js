@@ -24,8 +24,12 @@ export function goodweConnectionDialog(ui,{existing=null}={}) {
     try {
       await api('/connections/goodwe',{region:region.value,email:email.value.trim(),password:password.value,
         vendor_terms_accepted:consent.checked,integration_id:existing?.id||null,revision:existing?.connection_revision??null});
-      closeDialog();await refresh();toast(l('Đã xác thực SEMS+. Đã bật đọc định kỳ; mở Kiểm tra kết nối để đối chiếu dữ liệu. Chưa mở điều khiển.','SEMS+ authenticated. Periodic reads are enabled; open Check connection to review the data. Controls remain locked.'));
+      closeDialog();await refresh();toast(l('Đã xác thực SEMS+. Đã bật đọc định kỳ; mở Kiểm tra kết nối để đối chiếu dữ liệu. Chưa mở điều khiển.','SEMS+ authenticated. Periodic reads are enabled; open Check connection to review the data. Controls remain locked.'),'success');
     } catch(error) {
+      if(error.code==='goodwe_login_request_rejected') {
+        message.textContent=error.message;
+        return;
+      }
       message.textContent=l('Chưa liên kết được. Kiểm tra đúng máy chủ và tài khoản SEMS+; nếu bị giới hạn hãy chờ rồi thử lại. Không tự thử nhiều vùng.','Not linked. Check the SEMS+ server and account; if rate-limited, wait before retrying. Do not try multiple regions automatically.');
       throw error;
     } finally {password.value='';fields.disabled=false;region.disabled=email.disabled=!!existing;}

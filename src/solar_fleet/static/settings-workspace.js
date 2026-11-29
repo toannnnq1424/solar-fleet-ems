@@ -1,9 +1,27 @@
 // Administration views share persisted accounts, site metadata and discovery.
 import { icon } from "./icons.js";
+import { accountConnectionBadge } from "./account-connection-state.js";
 import { planningEditor } from "./planning-editor.js";
 import { importTariffEditor } from "./import-tariff-editor.js";
 import { deviceOnboarding } from "./device-onboarding.js";
+import { mapSettings } from "./map-settings.js";
 import { l, t, date, number } from "./i18n.js";
+
+export function settingsNavigation(ctx) {
+  const options = [
+    ['users', l('Người dùng & phân quyền', 'Users & access')],
+    ['vendors', l('Tài khoản hãng & kết nối', 'Vendor accounts')],
+    ['site_config', l('Cấu hình nhà máy', 'Site configuration')],
+    ['device_onboarding', l('Liên kết thiết bị mới', 'Device onboarding')],
+    ['security', l('Nhật ký bảo mật', 'Security log')],
+    ['maps', l('Bản đồ', 'Maps')],
+    ['evidence', l('Tài liệu & tương thích', 'Compatibility & evidence')],
+  ].filter(([key]) => ctx.admin() || ['vendors', 'evidence'].includes(key));
+  const active = ['', 'connections'].includes(ctx.state.tab || '') ? 'vendors' : ctx.state.tab;
+  const navigation = ctx.tabs(options, active, key => ctx.go('settings', key));
+  navigation.setAttribute('aria-label', l('Các mục cài đặt', 'Settings sections'));
+  return navigation;
+}
 
 export async function renderSettingsWorkspace(ctx) {
   const {
@@ -42,80 +60,26 @@ export async function renderSettingsWorkspace(ctx) {
 
   const activeTab = state.tab || (admin() ? "users" : "vendors");
 
-  const navTabs = [
-    ["users", l("Người dùng & phân quyền", "Users & access"), "user"],
-    ["vendors", l("Tài khoản hãng & kết nối", "Vendor accounts"), "cloud"],
-    ["site_config", l("Cấu hình nhà máy", "Site configuration"), "settings"],
-    ["device_onboarding", l("Liên kết thiết bị mới", "Device onboarding"), "device"],
-    ["security", l("Nhật ký bảo mật", "Security log"), "shield"],
-    ["evidence", l("Tài liệu & tương thích", "Compatibility & evidence"), "report"],
-  ];
-
-  const visibleTabs = navTabs.filter(([key]) => {
-    if (!admin()) {
-      return ["vendors", "evidence"].includes(key);
-    }
-    return true;
-  });
-
-  const root = div("stack settings-workspace-root");
-
-  // Top header with title, subtitle, and subtabs
-  const headerCard = div(
-    "settings-header-card",
-    div(
-      "row space-between align-center",
-      div(
-        "stack gap-xs",
-        div(
-          "row align-center gap-sm",
-          icon("settings"),
-          e("h2", l("Cài đặt hệ thống & Quản trị người dùng", "System Settings & Administration"), "workspace-title"),
-          badge(admin() ? l("Quản trị viên", "Administrator") : l("Chế độ kỹ thuật", "Technical Mode"), "blue"),
-        ),
-        p(
-          l(
-            "Thêm người dùng, chọn nhà máy họ được xem, kết nối tài khoản hãng và quản lý thông tin thiết bị.",
-            "Manage users, their plant access, vendor accounts and equipment information.",
-          ),
-          "text-muted text-sm",
-        ),
-      ),
-      div(
-        "row gap-sm align-center",
-        btn(
-          l("Tải lại dữ liệu", "Refresh"),
-          async () => {
-            if (refresh) await refresh();
-          },
-          "secondary",
-        ),
-      ),
-    ),
-    div("divider-line"),
-    tabs(
-      visibleTabs.map(([key, label]) => [key, label]),
-      activeTab,
-      (key) => go("settings", key),
-    ),
-  );
-  root.append(headerCard);
-
+  const workspace = div('stack settings-workspace-content');
+  const root = div('settings-workspace-root settings-layout' + (activeTab === "users" ? " users-workspace" : ""),
+    div('settings-section-menu', settingsNavigation(ctx)), workspace);
   // Tab router
   if (activeTab === "users" && admin()) {
-    root.append(await renderUsersTab());
+    workspace.append(await renderUsersTab());
   } else if (activeTab === "vendors" || activeTab === "connections") {
-    root.append(await renderVendorsTab());
+    workspace.append(await renderVendorsTab());
   } else if (activeTab === "site_config" && admin()) {
-    root.append(await renderSiteConfigTab());
+    workspace.append(await renderSiteConfigTab());
   } else if (activeTab === "device_onboarding" && admin()) {
-    root.append(await renderDeviceOnboardingTab());
+    workspace.append(await renderDeviceOnboardingTab());
   } else if (activeTab === "security" && admin()) {
-    root.append(await renderSecurityTab());
+    workspace.append(await renderSecurityTab());
+  } else if (activeTab === "maps" && admin()) {
+    workspace.append(await mapSettings(ctx));
   } else if (activeTab === "evidence") {
-    root.append(await renderEvidenceTab());
+    workspace.append(await renderEvidenceTab());
   } else {
-    root.append(await renderVendorsTab());
+    workspace.append(await renderVendorsTab());
   }
 
   return root;
@@ -132,34 +96,18 @@ export async function renderSettingsWorkspace(ctx) {
     ]);
     const rolesMatrix=rRes.roles, cloudAccounts=cRes.items, securityLogs=sRes.entries;
 
-    // 4 KPI Cards Grid
-    const kpiGrid = div(
-      "grid grid-4 gap-md settings-kpi-grid",
-      div(
-        "card kpi-card",
-        div("row space-between align-center", div("stack", e("span", l("Tổng người dùng", "Total Users"), "kpi-label"), e("b", String(summary.total_users), "kpi-value")), div("kpi-icon-wrap blue", icon("user"))),
-        div("kpi-meta text-xs text-muted", `${summary.active_users} ${l("đang hoạt động", "active")}, ${summary.total_users - summary.active_users} ${l("tạm khóa", "disabled")}`),
-      ),
-      div(
-        "card kpi-card",
-        div("row space-between align-center", div("stack", e("span", l("Nhóm vai trò RBAC", "RBAC Role Groups"), "kpi-label"), e("b", String(summary.roles_count), "kpi-value")), div("kpi-icon-wrap orange", icon("shield"))),
-        div("kpi-meta text-xs text-muted", l("Vai trò ứng dụng; quyền thiết bị được kiểm tra riêng", "Application roles; device permissions checked separately")),
-      ),
-      div(
-        "card kpi-card",
-        div("row space-between align-center", div("stack", e("span", l("Tài khoản Cloud liên kết", "Linked Cloud Accounts"), "kpi-label"), e("b", String(summary.linked_cloud_accounts), "kpi-value")), div("kpi-icon-wrap green", icon("cloud"))),
-        div("kpi-meta text-xs text-muted", l("Kết nối đồng bộ đa hãng", "Multi-vendor sync connections")),
-      ),
-      div(
-        "card kpi-card",
-        div("row space-between align-center", div("stack", e("span", l("Quyền nhạy cảm được cấp", "Sensitive Privileges"), "kpi-label"), e("b", String(summary.sensitive_perms_count), "kpi-value")), div("kpi-icon-wrap red", icon("lock"))),
-        div("kpi-meta text-xs text-muted", l("Yêu cầu kiểm toán định kỳ", "Requires periodic audit log review")),
-      ),
-    );
-    container.append(kpiGrid);
+    const metric = (symbol, label, value) => div('users-metric',
+      div('users-metric-label', icon(symbol), e('dt', label)), e('dd', number(value, 0)));
+    const metrics = e('dl', '', 'users-metrics');
+    metrics.append(
+      metric('user', l('Người dùng', 'Users'), summary.total_users),
+      metric('shield', l('Vai trò RBAC', 'RBAC roles'), summary.roles_count),
+      metric('cloud', l('Tài khoản cloud', 'Cloud accounts'), summary.linked_cloud_accounts),
+      metric('lock', l('Quyền nhạy cảm', 'Sensitive grants'), summary.sensitive_perms_count));
+    container.append(metrics);
 
     // User Directory Table (Full Width)
-    const userTableCard = div("card stack gap-sm");
+    const userTableCard = div("card stack gap-sm workspace-list users-directory-card");
 
 
     // Table Header with search, filters, actions
@@ -169,7 +117,6 @@ export async function renderSettingsWorkspace(ctx) {
         "row align-center gap-sm",
         icon("user"),
         e("b", l("Danh sách người dùng hệ thống", "System Users Directory"), "card-title"),
-        badge(`${usersData.items.length} ${l("tài khoản", "accounts")}`, "gray"),
       ),
       div(
         "row gap-sm align-center",
@@ -191,7 +138,9 @@ export async function renderSettingsWorkspace(ctx) {
     );
 
     // Search and Filter Bar
-    const searchInput = input("text", "", l("Tìm kiếm theo tên, tài khoản, email…", "Search name, user ID, email…"));
+    const searchInput = input("search");
+    searchInput.placeholder = l("Tìm người dùng…", "Find users…");
+    searchInput.setAttribute("aria-label", l("Tìm người dùng", "Find users"));
     searchInput.classList.add("input-search");
 
     const roleFilter = select([['',l('Tất cả vai trò','All roles')],
@@ -203,17 +152,24 @@ export async function renderSettingsWorkspace(ctx) {
       ["disabled", l("Tạm khóa", "Disabled")],
     ]);
 
-    const filterBar = div("row gap-sm align-center wrap", div("flex-grow", searchInput), roleFilter, statusFilter);
+    const filterBar = div('users-filter-bar directory-filter-panel',
+      field(l('Tên người dùng','User name'),searchInput), field(l('Vai trò','Role'),roleFilter),
+      field(l('Trạng thái tài khoản','Account status'),statusFilter));
+    filterBar.setAttribute('role', 'search');
+    filterBar.setAttribute('aria-label', l('Lọc người dùng', 'Filter users'));
 
     // Dynamic User Table container
-    const tableContainer = div("table-responsive");
+    const tableContainer = div("users-directory-table");
+
+    roleFilter.setAttribute("aria-label", l("Lọc theo vai trò", "Filter by role"));
+    statusFilter.setAttribute("aria-label", l("Lọc theo trạng thái tài khoản", "Filter by account status"));
 
     function renderUserRows(items) {
       if (!items || items.length === 0) {
         return div("empty-state text-center p-lg", p(l("Không tìm thấy người dùng nào phù hợp", "No matching users found"), "text-muted"));
       }
 
-      return table(
+      const userTable = table(
         [
           l("Tài khoản / Định danh", "Account / Identity"),
           l("Vai trò RBAC", "RBAC Role"),
@@ -232,7 +188,7 @@ export async function renderSettingsWorkspace(ctx) {
           const actionRow = isMe
             ? div("badge gray", l("Tài khoản hiện tại", "Current session"))
             : div(
-                "row gap-xs",
+                "row wrap gap-xs users-row-actions",
                 btn(
                   l("Phân quyền", "Access"),
                   () => {
@@ -252,7 +208,7 @@ export async function renderSettingsWorkspace(ctx) {
                   async () => {
                     try {
                       await api(`/users/${encodeURIComponent(u.id)}/enabled`, { enabled: !u.active });
-                      if (toast) toast(l(`Đã cập nhật trạng thái ${u.id}`, `Updated status for ${u.id}`));
+                      if (toast) toast(l(`Đã cập nhật trạng thái ${u.id}`, `Updated status for ${u.id}`), "success");
                       if (refresh) await refresh();
                     } catch (err) {
                       showDialog(l("Lỗi cập nhật", "Update error"), p(err.message));
@@ -279,36 +235,73 @@ export async function renderSettingsWorkspace(ctx) {
           ];
         }),
       );
+      userTable.classList.add('responsive-record-table');
+      const headers = [...userTable.querySelectorAll('thead th')];
+      userTable.querySelector('thead').classList.add('record-header');
+      for (const row of userTable.querySelectorAll('tbody tr')) {
+        row.classList.add('record-row');
+        [...row.cells].forEach((cell, index) => { cell.dataset.label = headers[index].textContent; });
+      }
+      return userTable;
     }
 
-    // Filter event handler
-    async function applyUserFilters() {
-      const q = searchInput.value.trim();
-      const r = roleFilter.value;
-      const s = statusFilter.value;
+    const resultCount = p('', 'small muted');
+    resultCount.setAttribute('role','status');
+    let page = 1, pages = 1, pending, revision = 0;
+    const pageButton = (label, step) => {
+      const button = e('button', label, 'secondary');
+      button.type = 'button';
+      button.onclick = () => applyUserFilters(page + step);
+      return button;
+    };
+    const back = pageButton(l('Trang trước','Previous page'),-1);
+    const next = pageButton(l('Trang sau','Next page'),1);
+    const pager = div('row users-pager',back,resultCount,next);
+    function showPage(data) {
+      page = data.current_page || 1;
+      pages = data.total_pages || 1;
+      tableContainer.replaceChildren(renderUserRows(data.items || []));
+      resultCount.textContent = number(data.total_items ?? data.items?.length ?? 0,0) + ' ' +
+        l('tài khoản','accounts') + (pages > 1 ? ' · ' + page + '/' + pages : '');
+      back.hidden = next.hidden = pages <= 1;
+      back.disabled = page <= 1;
+      next.disabled = page >= pages;
+    }
+    async function applyUserFilters(target = 1) {
+      clearTimeout(pending);
+      const request = ++revision;
+      const query = new URLSearchParams({page:String(Math.max(1,target)),limit:'25'});
+      if (searchInput.value.trim()) query.set('q',searchInput.value.trim());
+      if (roleFilter.value) query.set('role',roleFilter.value);
+      if (statusFilter.value) query.set('status',statusFilter.value);
+      tableContainer.setAttribute('aria-busy','true');
+      back.disabled = next.disabled = true;
       try {
-        const queryParams = new URLSearchParams();
-        if (q) queryParams.set("q", q);
-        if (r) queryParams.set("role", r);
-        if (s) queryParams.set("status", s);
-        const filtered = await api(`/admin/users?${queryParams.toString()}`);
-        tableContainer.replaceChildren(renderUserRows(filtered.items || []));
-      } catch (err) {
-        tableContainer.replaceChildren(p(err.message, "bad"));
+        const data = await api('/admin/users?' + query);
+        if (request !== revision || !tableContainer.isConnected) return;
+        showPage(data);
+      } catch (error) {
+        if (request === revision && tableContainer.isConnected) {
+          tableContainer.replaceChildren(p(error.message,'bad'));
+          resultCount.textContent = '';
+          back.disabled = next.disabled = true;
+        }
+      } finally {
+        if (request === revision) tableContainer.removeAttribute('aria-busy');
       }
     }
-
-    searchInput.addEventListener("input", () => applyUserFilters());
-    roleFilter.addEventListener("change", () => applyUserFilters());
-    statusFilter.addEventListener("change", () => applyUserFilters());
-
-    tableContainer.append(renderUserRows(usersData.items || []));
+    searchInput.oninput = () => {
+      ++revision;
+      clearTimeout(pending);
+      pending = setTimeout(() => { if (tableContainer.isConnected) applyUserFilters(); }, 180);
+    };
+    roleFilter.onchange = statusFilter.onchange = () => applyUserFilters();
+    showPage(usersData);
 
     userTableCard.append(
       tableHeader,
       filterBar,
-      div("divider-line"),
-      tableContainer,
+      tableContainer, pager,
       notice(
         "Vai trò quản trị viên quản lý danh sách tài khoản và phân quyền nhà máy. Các quyền can thiệp phần cứng nhạy cảm (như mở khóa lưới điện hoặc nạp xả cưỡng bức) cần khả năng thiết bị đã nghiệm thu, phân quyền và đọc lại; chuỗi kiểm toán cục bộ có thể kiểm tra.",
         "Administrators manage accounts and plant permissions. Sensitive hardware control operations (e.g. grid code unlock, forced dispatch) require an accepted device capability, authorization and readback; the local audit chain can be verified.",
@@ -316,7 +309,7 @@ export async function renderSettingsWorkspace(ctx) {
     );
     // Card 1: RBAC Roles & Permissions Matrix
     const rbacCard = div(
-      "card stack gap-sm",
+      "card stack gap-sm users-permissions-card",
       div(
         "row space-between align-center",
         div("row align-center gap-xs", icon("shield"), e("b", l("Vai trò và quyền truy cập", "Roles & Permissions Matrix"), "card-title")),
@@ -345,9 +338,15 @@ export async function renderSettingsWorkspace(ctx) {
             ],
             rolesMatrix.map((r) => {
               const p = r.permissions || {};
-              const cell = (val) => (val ? icon("check") : icon("close"));
+              const cell = allowed => {
+                const indicator = e("span");
+                indicator.setAttribute("role", "img");
+                indicator.setAttribute("aria-label", allowed ? l("Có quyền", "Allowed") : l("Không có quyền", "Not allowed"));
+                indicator.append(icon(allowed ? "check" : "close"));
+                return indicator;
+              };
               return [
-                div("stack gap-none", e("b", l(r.name_vi, r.role), "text-xs"), e("span", r.role, "text-xs text-muted")),
+                e("b", l(r.name_vi || r.role, r.role)),
                 cell(p.view_data),
                 cell(p.quick_control),
                 cell(p.edit_tou),
@@ -358,7 +357,18 @@ export async function renderSettingsWorkspace(ctx) {
               ];
             }),
           );
-          tEl.classList.add("rbac-matrix-table");
+          const matrix = tEl.querySelector('table');
+          tEl.classList.add('rbac-matrix-table');
+          matrix.setAttribute('aria-label', l("Bảng vai trò và quyền truy cập", "Roles and permissions table"));
+          const headers = [...matrix.querySelectorAll('thead th')];
+          for (const row of matrix.tBodies[0].rows) {
+            if (row.cells.length !== headers.length) continue;
+            const first = e('th');
+            first.scope = 'row';
+            first.append(...row.cells[0].childNodes);
+            row.cells[0].replaceWith(first);
+            [...row.cells].slice(1).forEach((cell,index) => { cell.dataset.label = headers[index + 1].textContent; });
+          }
           return tEl;
         })(),
       ),
@@ -394,10 +404,7 @@ export async function renderSettingsWorkspace(ctx) {
             div(
               "row align-center gap-xs",
               badge(`${acc.plants_count || 0} ${l("trạm", "plants")}`, "gray"),
-              badge(
-                acc.status === "online" ? l("Đang kết nối", "Online") : l("Chưa kết nối", "Disconnected"),
-                acc.status === "online" ? "green" : "gray",
-              ),
+              accountConnectionBadge(ctx, acc.connection),
             ),
           ),
         ),
@@ -435,7 +442,8 @@ export async function renderSettingsWorkspace(ctx) {
       ),
     );
 
-    container.append(div('users-reference-layout',userTableCard,div('stack',rbacCard,cloudCard,auditCard)));
+    container.append(div('users-reference-layout', userTableCard, rbacCard,
+      div('settings-bottom-grid', cloudCard, auditCard)));
     return container;
   }
 
@@ -538,7 +546,7 @@ export async function renderSettingsWorkspace(ctx) {
             div("font-semibold text-xs", r.user_id || "system"),
             badge(r.action_label_vi || r.event || r.action, "blue-soft"),
             div("text-xs text-muted", r.ip_address || "—"),
-            div("text-xs truncate-text", r.details ? JSON.stringify(r.details) : "—"),
+            r.details ? raw(l('Chi tiết sự kiện', 'Event details'), r.details) : '—',
             e("code", r.row_hash ? r.row_hash.slice(0, 12) + "…" : "—", "text-xs text-muted"),
           ]),
         ),

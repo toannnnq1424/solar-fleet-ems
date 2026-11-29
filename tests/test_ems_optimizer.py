@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import math
+from datetime import datetime, timezone
+from random import Random
+
+import pytest
+
+from solar_fleet.controller import entity_id
 from solar_fleet.ems_optimizer import (
     EVNTOUOptimizer,
     FleetInverterBalancer,
@@ -10,6 +17,23 @@ from solar_fleet.ems_optimizer import (
 
 ORIGIN = "http://127.0.0.1:8765"
 PASSWORD = "SIMULATOR-workspace-password-only"
+BINDING = entity_id("sim-account", "binding", "SIMULATOR-ONLY")
+
+
+def publish_current(ctl, samples):
+    """Exercise the real Controller.latest provenance gate with fixture data."""
+    ctl.store.put("integration", "sim-account", {"id": "sim-account", "enabled": True, "vendor": "SIMULATOR"})
+    site = ctl.store.get("site", "sim-site")
+    ctl.store.put("site", "sim-site", site | {"source": "VENDOR_CLOUD"})
+    ctl.store.put("binding", BINDING, {
+        "id": BINDING, "device_id": "sim-device", "site_id": "sim-site",
+        "integration_id": "sim-account", "vendor_device_sn": "SIMULATOR-ONLY",
+        "source": "VENDOR_CLOUD", "telemetry_enabled": True,
+    })
+    ctl.store.put("latest", "sim-device", {
+        "device_id": "sim-device", "site_id": "sim-site", "binding_id": BINDING,
+        "source": "VENDOR_CLOUD", "samples": [s.model_dump(mode="json") for s in samples],
+    })
 
 
 def _auth_headers(client, username="admin"):
@@ -24,6 +48,20 @@ def _auth_headers(client, username="admin"):
 
 
 class TestFleetInverterBalancer:
+    def test_energy_limit_and_redistribution(self):
+        nearly_full = InverterFleetMember("full", 5, 10, 98)
+        constrained = InverterFleetMember("limited", 1, 10, 10)
+        flexible = InverterFleetMember("flexible", 5, 10, 20)
+        result = FleetInverterBalancer.balance_fleet([nearly_full, constrained, flexible], 6.2, "charge")
+        assert result.allocations == pytest.approx({"full": 0.2, "limited": 1, "flexible": 5})
+        assert result.projected_socs["full"] == pytest.approx(100)
+        result = FleetInverterBalancer.balance_fleet(
+            [InverterFleetMember("near-floor", 5, 10, 11, discharge_efficiency=0.8)],
+            5, "discharge", duration_hours=2,
+        )
+        assert result.allocations["near-floor"] == pytest.approx(0.04)
+        assert result.projected_socs["near-floor"] == pytest.approx(10)
+
     def test_charge_allocation_favors_empty_battery(self):
         """Inverter with 20% SOC should get more charge power than one with 80% SOC."""
         inv1 = InverterFleetMember("inv-01", rated_power_kw=10.0, battery_capacity_kwh=10.0, current_soc_pct=20.0, max_charge_kw=6.0)
@@ -55,6 +93,65 @@ class TestFleetInverterBalancer:
 
 
 class TestEVNTOUOptimizer:
+    def test_administrative_tariff_uses_its_own_rates(self):
+        optimizer = EVNTOUOptimizer(tariff_category="ADMINISTRATIVE", voltage_level="MEDIUM_VOLTAGE")
+        assert optimizer.voltage_level == "MEDIUM_VOLTAGE"
+        assert set(optimizer.rates.values()) == {1806.0}
+        assert EVNTOUOptimizer(tariff_category="ADMINISTRATIVE").voltage_level == "LOW_VOLTAGE"
+
+    def test_dispatch_invariants_across_battery_specs_and_hourly_profiles(self):
+        generator = Random(2811)
+        start = datetime(2026, 11, 27, 20, tzinfo=timezone.utc)
+        for _ in range(100):
+            capacity = generator.uniform(1, 80)
+            floor = generator.uniform(5, 30)
+            ceiling = generator.uniform(75, 100)
+            soc = generator.uniform(floor, ceiling)
+            charge_efficiency = generator.uniform(0.65, 1)
+            discharge_efficiency = generator.uniform(0.65, 1)
+            max_charge, max_discharge = (generator.uniform(0.5, 20) for _ in range(2))
+            optimizer = EVNTOUOptimizer(
+                battery_capacity_kwh=capacity, reserve_soc_pct=floor, min_soc_pct=0,
+                max_soc_pct=ceiling, max_charge_kw=max_charge, max_discharge_kw=max_discharge,
+                charge_efficiency=charge_efficiency, discharge_efficiency=discharge_efficiency,
+            )
+            plan = optimizer.optimize_24h(
+                "fixture", [generator.uniform(0, 20) for _ in range(24)],
+                [generator.uniform(0, 20) for _ in range(24)], initial_soc_pct=soc, start_at=start,
+            )
+            for slot in plan.slots_24h:
+                charge, discharge = slot["charge_kw"], slot["discharge_kw"]
+                assert 0 <= charge <= max_charge and 0 <= discharge <= max_discharge
+                assert not (charge and discharge)
+                soc += 100 * (charge * charge_efficiency - discharge / discharge_efficiency) / capacity
+                assert slot["battery_soc_pct"] == pytest.approx(soc, abs=1e-8)
+                assert floor - 1e-8 <= soc <= ceiling + 1e-8
+
+    def test_energy_conservation_and_tou_matches_dispatch(self, monkeypatch):
+        from solar_fleet.ems_optimizer import TariffTierSchedule
+
+        monkeypatch.setattr(TariffTierSchedule, "classify_hour", lambda _: "NORMAL")
+        optimizer = EVNTOUOptimizer(battery_capacity_kwh=10, max_soc_pct=100)
+        start = datetime(2026, 11, 27, 20, tzinfo=timezone.utc)
+        loads = [5, 0, 4] + [0] * 21
+        solar = [0, 10] + [0] * 22
+        res = optimizer.optimize_24h("fixture", solar, loads, initial_soc_pct=30, start_at=start)
+        eff = math.sqrt(0.92)
+        assert res.slots_24h[0]["discharge_kw"] == pytest.approx(eff)
+        assert res.slots_24h[0]["battery_soc_pct"] == pytest.approx(20)
+        energy = 3.0
+        for slot in res.slots_24h:
+            energy += slot["charge_kw"] * eff - slot["discharge_kw"] / eff
+            assert slot["battery_soc_pct"] == pytest.approx(energy * 10)
+            assert 2 - 1e-9 <= energy <= 10 + 1e-9
+            window = next(w for w in res.tou_programme
+                          if w["start_at"] <= slot["start_at"] < w["end_at"])
+            assert window["power_w"] == pytest.approx(1000 * (slot["charge_kw"] or slot["discharge_kw"]))
+        assert res.slots_24h[4]["start_at"].startswith("2026-11-28T00:00")
+        no_load = optimizer.optimize_24h("fixture", [0]*24, [0]*24, start_at=start)
+        assert no_load.tou_programme[0]["mode"] == "idle"
+        assert len(no_load.tou_programme) == 1
+
     def test_fractional_vnd_totals_reconcile_before_savings_and_profit(self, monkeypatch):
         from solar_fleet.ems_optimizer import TariffTierSchedule
 
@@ -134,13 +231,23 @@ class TestEVNTOUOptimizer:
         )
         solar = [0.0]*6 + [5.0]*6 + [0.0]*12
         load = [3.0]*24
-        res = optimizer.optimize_24h("site-01", solar, load, initial_soc_pct=5.0)  # clamped to min_soc_pct 15.0
+        res = optimizer.optimize_24h("site-01", solar, load, initial_soc_pct=25.0)
         for slot in res.slots_24h:
             assert slot["battery_soc_pct"] >= 15.0
             assert slot["battery_soc_pct"] <= 90.0
 
 
 class TestEMSAPI:
+    def test_api_rejects_unavailable_tariff_combination(self, local):
+        client, _ = local
+        response = client.get(
+            "/api/sites/sim-site/ems-optimization",
+            params={"category": "ADMINISTRATIVE", "voltage": "HIGH_VOLTAGE_110KV"},
+            headers=_auth_headers(client),
+        )
+        assert response.status_code == 422
+        assert response.json()["detail"] == "evn_tariff_selection_invalid"
+
     def test_ems_optimization_route(self, local):
         client, ctl = local
         headers = _auth_headers(client, "admin")
@@ -154,8 +261,8 @@ class TestEMSAPI:
         samples = [
             Sample(
                 device_id="sim-device",
-                binding_id="bind-01",
-                metric="battery_soc",
+                binding_id=BINDING,
+                metric="soc_pct",
                 value=45.0,
                 unit="%",
                 source=Source.CLOUD,
@@ -165,8 +272,8 @@ class TestEMSAPI:
             ),
             Sample(
                 device_id="sim-device",
-                binding_id="bind-01",
-                metric="pv_power",
+                binding_id=BINDING,
+                metric="pv_w",
                 value=4500.0,
                 unit="W",
                 source=Source.CLOUD,
@@ -176,8 +283,8 @@ class TestEMSAPI:
             ),
             Sample(
                 device_id="sim-device",
-                binding_id="bind-01",
-                metric="load_power",
+                binding_id=BINDING,
+                metric="load_w",
                 value=6500.0,
                 unit="W",
                 source=Source.CLOUD,
@@ -186,6 +293,12 @@ class TestEMSAPI:
                 quality="GOOD",
             ),
         ]
+        publish_current(ctl, samples[:1])
+        # Complete observed profile: one PV and load sample for each local hour.
+        for hour in range(24):
+            stamp = (now - timedelta(days=1)).replace(hour=hour)
+            samples.extend(s.model_copy(update={"source_timestamp": stamp, "received_at": stamp})
+                           for s in samples[1:3])
         ctl.store.add_samples(samples)
 
         resp = client.get(
@@ -199,7 +312,9 @@ class TestEMSAPI:
         assert data["net_savings_vnd"] == data["total_baseline_cost_vnd"] - data["total_optimized_cost_vnd"]
         assert len(data["slots_24h"]) == 24
 
-        assert len(data["tou_programme"]["slots"]) == 6
+        assert data["tou_programme"]["deployable"] is False
+        assert data["tou_programme"]["slots"][0]["start_at"] == data["slots_24h"][0]["start_at"]
+        assert data["tou_programme"]["slots"][-1]["end_at"] == data["slots_24h"][-1]["end_at"]
 
     def test_ems_optimization_fails_without_battery_specs(self, local):
         client, ctl = local
@@ -214,7 +329,7 @@ class TestEMSAPI:
         ctl.store.add_samples([
             Sample(
                 device_id="sim-device",
-                binding_id="bind-01",
+                binding_id=BINDING,
                 metric="battery_soc",
                 value=50.0,
                 unit="%",
@@ -225,7 +340,7 @@ class TestEMSAPI:
             ),
             Sample(
                 device_id="sim-device",
-                binding_id="bind-01",
+                binding_id=BINDING,
                 metric="pv_power",
                 value=3000.0,
                 unit="W",
@@ -237,6 +352,7 @@ class TestEMSAPI:
         ])
 
         # Missing battery_kwh, max_charge_kw, max_discharge_kw without device metadata -> 422
+        publish_current(ctl, [Sample.model_validate(s) for s in ctl.store.history("sim-device") if s["metric"] == "battery_soc"])
         resp = client.get("/api/sites/sim-site/ems-optimization?category=MANUFACTURING", headers=headers)
         assert resp.status_code == 422
         assert "insufficient_device_configuration" in resp.json()["detail"]
@@ -269,7 +385,7 @@ class TestEMSAPI:
 
         resp = client.get("/api/sites/sim-site/ems-optimization?category=MANUFACTURING", headers=headers)
         assert resp.status_code == 422
-        assert "verified battery_soc observation required" in resp.json()["detail"]
+        assert resp.json()["detail"] == "fresh_verified_battery_soc_required"
 
     def test_fleet_balance_route(self, local):
         client, ctl = local
@@ -295,7 +411,7 @@ class TestEMSAPI:
         ctl.store.add_samples([
             Sample(
                 device_id="sim-device",
-                binding_id="bind-01",
+                binding_id=BINDING,
                 metric="battery_soc",
                 value=45.0,
                 unit="%",
@@ -306,6 +422,7 @@ class TestEMSAPI:
             )
         ])
 
+        publish_current(ctl, [Sample.model_validate(s) for s in ctl.store.history("sim-device") if s["metric"] == "battery_soc"])
         payload = {
             "target_total_kw": 12.0,
             "mode": "charge",

@@ -1,4 +1,5 @@
 import { l, t } from './i18n.js';
+import { icon } from './icons.js';
 
 // Structural hour bands are a time axis, never fabricated schedule slots.
 export function scheduleWeekGrid(ui, slots, days, edit, options = {}) {
@@ -25,7 +26,12 @@ export function scheduleWeekGrid(ui, slots, days, edit, options = {}) {
         const s=found[0],content=div('week-slot mode-'+(['charge','discharge','hold','self_use'].includes(s.mode)?s.mode:'unknown'),
           e('b',t(s.mode)),e('small',s.target_soc==null?l('Chưa đặt mức pin','No battery target'):l('Mức pin ','Battery level ')+s.target_soc+'%'));
         td.append(content);
-      } else td.append(e('span',found.length?l('Khung giờ chồng lấn','Overlapping slots'):'—','week-empty'));
+      } else {
+        const empty = e('span', found.length ? l('Khung giờ chồng lấn','Overlapping slots') :
+          edit ? '' : l('Trống', 'Free'), 'week-empty');
+        if (edit && !found.length) empty.append(icon('plus'));
+        td.append(empty);
+      }
       if (edit) {
         const slotIndex=found.length===1?slots.indexOf(found[0]):-1;
         const context={day:d,start:time(start),end:time(end),slotIndex};
@@ -85,5 +91,16 @@ export function scheduleWeekGrid(ui, slots, days, edit, options = {}) {
     });
     body.append(tr);
   });
-  grid.append(body);return div('table-scroll weekly-schedule-scroll',grid);
+  grid.append(body);
+  const viewport = div('table-scroll weekly-schedule-scroll',grid);
+  if (options.onMove || options.onResize) return viewport;
+  const picker = ui.select([['', l('Cả tuần','Whole week')], ...days.map((day,i)=>[String(i),day])], '');
+  picker.onchange = () => {
+    const day = picker.value;
+    for (const row of grid.rows) Array.from(row.cells).forEach((cell,index) => {
+      cell.hidden = index > 0 && day !== '' && index !== Number(day) + 1;
+    });
+    viewport.classList.toggle('single-day', day !== '');
+  };
+  return div('week-display', ui.field(l('Ngày hiển thị','Display day'),picker), viewport);
 }

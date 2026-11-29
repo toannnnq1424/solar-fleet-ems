@@ -8,13 +8,14 @@ version = "0.2.0"
 description = "Evidence-backed local-first solar fleet controller"
 requires-python = ">=3.12"
 dependencies = [
-  "fastapi>=0.115,<1", "uvicorn>=0.34,<1", "httpx>=0.28,<1",
+  "fastapi>=0.115,<1", "uvicorn>=0.34,<1", "httpx[http2]>=0.28,<1",
   "pydantic>=2.10,<3", "cryptography>=44,<50", "keyring>=25,<26",
   "jsonschema>=4.23,<5", "websockets>=14,<17",
   "tzdata>=2025.1",
 ]
 
 [project.optional-dependencies]
+local-goodwe = ["goodwe==0.4.10"]
 local-solarman = ["pysolarmanv5==3.0.6"]
 profile-import = ["PyYAML==6.0.3"]
 browser-test = ["playwright>=1.50,<2"]
@@ -24,11 +25,14 @@ dev = ["pytest>=8.3,<10", "pytest-asyncio>=0.25,<2", "ruff>=0.11,<1", "build>=1.
 solar-fleet = "solar_fleet.cli:main"
 solar-fleet-agent = "solar_fleet.agent:main"
 
+[tool.hatch.build]
+exclude = ["/src/solar_fleet/vendor/predbat", "/src/solar_fleet/data/licenses/predbat-License.md"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/solar_fleet"]
 
 [tool.hatch.build.targets.sdist]
-exclude = ["/images"]
+exclude = ["/images", "/src/solar_fleet/vendor/predbat", "/src/solar_fleet/data/licenses/predbat-License.md"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

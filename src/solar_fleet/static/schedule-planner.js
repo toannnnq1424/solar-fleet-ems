@@ -1,4 +1,6 @@
 import { l, t, date, number, language } from "./i18n.js";
+import { equipmentCatalog } from './equipment-labels.js';
+import { equipmentScopeGroups } from './equipment-scope-select.js';
 
 export function createSchedulePlanner(ui) {
   const { state, e, div, p, btn, badge, card, input, select, field, fact,
@@ -16,21 +18,39 @@ export function createSchedulePlanner(ui) {
 
   async function view() {
     const schedules = (state.ops.schedule || []).filter((s) => !state.site || s.site_id === state.site),
-      schedule = select(schedules.map((s) => [s.id, s.name])),
+      schedule = select(schedules.map((s) => [s.id, s.name]), state.scheduleCompileId),
       start = input("date", new Date().toISOString().slice(0, 10), true), days = input("number", 7, true),
       gap = select([["reject", l("Yêu cầu phủ đủ tuần", "Require a complete week")], ["preserve_device_schedule", l("Giữ cấu hình cũ ở khoảng trống", "Preserve equipment settings in gaps")]]),
       dst = select([["reject", l("Dừng nếu có chuyển giờ DST", "Block DST transitions")], ["earlier", l("Chọn lần sớm khi trùng giờ", "Use earlier repeated time")], ["later", l("Chọn lần muộn khi trùng giờ", "Use later repeated time")]]),
-      targets = div("stack"), output = div("stack"), saved = div("stack");
+      targets = div("stack schedule-equipment-targets"), output = div("stack"), saved = div("stack");
     days.min = 1; days.max = 14;
-    let checkboxes = [];
+    let checkboxes = [], targetRevision = 0;
     const drawTargets = () => {
+      targetRevision++;
       const source = schedules.find((s) => s.id === schedule.value);
-      checkboxes = state.fleet.devices.filter((d) => d.site_id === source?.site_id && d.type === "INVERTER").map((device) => {
-        const check = input("checkbox"); check.checked = false;
-        return {device, check};
-      });
-      targets.replaceChildren(...checkboxes.map(({device, check}) => field(`${device.name || device.vendor_id} · ${device.identity.vendor} · ${device.identity.model || "—"}`, check)));
-      if (!checkboxes.length) targets.append(p(l("Nhà máy chưa có inverter để kiểm tra lịch.", "This plant has no inverter available for schedule assessment.")));
+      output.replaceChildren();
+      const catalog = equipmentCatalog(state.fleet.devices, state.fleet.sites)
+        .filter(({device}) => source && device.site_id === source.site_id && device.type === "INVERTER");
+      checkboxes = [];
+      targets.replaceChildren(...equipmentScopeGroups(catalog).map(group => {
+        const section = div('stack equipment-scope-group', e('h3', group.label, 'equipment-scope-heading'));
+        section.setAttribute('role', 'group');
+        section.setAttribute('aria-label', group.label);
+        for (const row of group.entries) {
+          const check = input('checkbox'); check.checked = false;
+          check.title = [group.label, row.label].join(' · ');
+          checkboxes.push({device: row.device, label: row.label, check});
+          section.append(field(`${row.label} · ${row.device.identity?.model || row.device.model || '—'}`, check));
+        }
+        return section;
+      }));
+      if (!checkboxes.length) {
+        const plant = state.fleet.sites.find(site => site.id === source?.site_id);
+        if (source) targets.append(e('h3', [plant?.name || l('Nhà máy chưa xác định', 'Plant unavailable'),
+          plant?.vendor || l('Hãng chưa xác định', 'Vendor unavailable')].join(' · '), 'equipment-scope-heading'));
+        targets.append(p(source ? l("Nhà máy chưa có inverter để kiểm tra lịch.", "This plant has no inverter available for schedule assessment.") :
+          l('Chọn lịch tuần để xem thiết bị của nhà máy.', 'Choose a weekly schedule to see its plant equipment.')));
+      }
     };
     const show = (plan) => {
       output.replaceChildren(card(l("Kết quả biên dịch", "Compilation result"),
@@ -63,17 +83,26 @@ export function createSchedulePlanner(ui) {
           btn(l("Xem kết quả", "View compilation"), () => show(plan))])));
     };
     const f = form(async () => {
+      const requestedRevision = targetRevision;
       const ids = checkboxes.filter((item) => item.check.checked).map((item) => item.device.id);
       if (!ids.length) throw new Error(l("Chọn ít nhất một thiết bị.", "Select at least one device."));
       const plan = await api(`/schedules/${schedule.value}/compile`, {device_ids: ids, start_date: start.value,
         days: Number(days.value), gap_policy: gap.value, dst_policy: dst.value});
+      if (requestedRevision !== targetRevision) return;
       show(plan); await loadSaved();
     }, l("Kiểm tra & biên dịch", "Check & compile"));
-    f.finish(field(l("Chọn lịch tuần", "Weekly schedule"), schedule),
-      div("form-grid", field(l("Ngày bắt đầu xem trước", "Preview start date"), start), field(l("Số ngày xem trước", "Preview days"), days),
-        field(l("Khoảng trống", "Gap policy"), gap), field(l("Chuyển giờ mùa hè", "DST policy"), dst)),
-      card(l("Chọn thiết bị triển khai", "Select equipment"), targets));
-    schedule.onchange = drawTargets; drawTargets();
+    const policies = e('details', '', 'reading-details schedule-advanced-policies');
+    policies.append(e('summary', l('Khoảng trống và chuyển giờ', 'Gaps and clock changes')),
+      div('form-grid', field(l('Khoảng trống', 'Gap policy'), gap),
+        field(l('Chuyển giờ mùa hè', 'DST policy'), dst)));
+    const window = div('form-grid', field(l('Bắt đầu xem trước', 'Preview start date'), start),
+      field(l('Số ngày xem trước', 'Preview days'), days));
+    f.finish(
+      div('schedule-compile-layout', div('stack schedule-compile-inputs',
+        field(l('Chọn lịch tuần', 'Weekly schedule'), schedule), window, policies),
+        card(l('Chọn thiết bị triển khai', 'Select equipment'), targets)));
+    schedule.onchange = () => { state.scheduleCompileId = schedule.value; drawTargets(); };
+    drawTargets();
     if (!operator() || !schedules.length) f.querySelector('button[type="submit"]').disabled = true;
     await loadSaved();
     return div("stack", notice("Bản biên dịch không gửi lệnh. Bước triển khai dùng cùng kiểm tra quyền, đọc cấu hình, xác nhận canary và readback của bộ điều khiển.",

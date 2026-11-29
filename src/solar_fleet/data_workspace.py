@@ -14,6 +14,7 @@ from pydantic import Field, model_validator
 
 from .catalog import data
 from .domain import Device, DeviceIdentity, Model, Role, SafetyError, utcnow
+from .security import authorize_site_write
 from .storage import encoded
 from .telemetry import UNITS
 
@@ -99,7 +100,9 @@ class MappingReview(Model):
 
 
 class CollectionPolicy(Model):
-    interval_seconds: int = Field(default=120, ge=120, le=3600)
+    # The selected adapter/platform owns its floor (SEMS+ currently allows60s).
+    # Keep the legacy default; do not impose a conflicting120s DTO floor.
+    interval_seconds: int = Field(default=120, ge=1, le=3600)
     max_devices_per_poll: int = Field(default=10, ge=1, le=50)
     revision: int = Field(default=0, ge=0)
 
@@ -194,6 +197,8 @@ def install_data_workspace(app, controller, user, admin):
             raise HTTPException(403, "site_access_denied")
         if edit and who.role not in (Role.INSTALLER, Role.ENGINEER, Role.ADMIN):
             raise HTTPException(403, "mapping_editor_required")
+        if edit:
+            authorize_site_write(who, device.site_id)
         return device
 
     def binding_exists(device, binding_id):
@@ -374,7 +379,7 @@ def install_data_workspace(app, controller, user, admin):
                 {key: row.get(key) for key in ("id", "title", "url", "evidence_grade")}
                 for row in data("source-registry.json")
             ],
-            "can_edit": who.role in (Role.INSTALLER, Role.ENGINEER, Role.ADMIN),
+            "can_edit": who.role in (Role.INSTALLER, Role.ENGINEER, Role.ADMIN) and who.can_control(device.site_id),
             "drafts_activate_hardware": False,
         }
 
@@ -484,6 +489,7 @@ def install_data_workspace(app, controller, user, admin):
                     "policy": policy,
                     "minimum_interval_seconds": minimum,
                     "state": store.get("integration_state", config["id"]),
+                    "coverage": controller.collection_coverage(config["id"]),
                     "cursor": store.get("poll_cursor", config["id"]),
                     "enabled": config.get("enabled", False),
                 }
@@ -656,6 +662,7 @@ def install_data_workspace(app, controller, user, admin):
     async def set_data_sources_priority(body: DataSourcePriorityForm, who=Depends(operator)):
         if not who.can_access(body.site_id):
             raise HTTPException(403, "site_access_denied")
+        authorize_site_write(who, body.site_id)
         raise HTTPException(409, "use_versioned_source_policy_management")
 
     @app.post("/api/data-sources/test-connection")
@@ -666,6 +673,7 @@ def install_data_workspace(app, controller, user, admin):
     async def update_collection_config(body: CollectionConfigForm, who=Depends(operator)):
         if not who.can_access(body.site_id):
             raise HTTPException(403, "site_access_denied")
+        authorize_site_write(who, body.site_id)
         raise HTTPException(409, "use_versioned_integration_collection_policy")
 
 

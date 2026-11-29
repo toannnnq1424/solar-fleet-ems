@@ -47,7 +47,8 @@ def inventory():
     for key, label, directory, suffixes in GROUPS:
         entries = []
         for path in sorted((ROOT / directory).rglob("*")):
-            if not path.is_file() or path.suffix not in suffixes or "__pycache__" in path.parts:
+            if (not path.is_file() or path.suffix not in suffixes or "__pycache__" in path.parts
+                    or (key == "backend" and "vendor" in path.relative_to(ROOT / directory).parts)):
                 continue
             if path.relative_to(ROOT).as_posix() in GENERATED_ASSETS:
                 continue

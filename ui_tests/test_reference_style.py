@@ -33,7 +33,7 @@ def test_reference_compositions_reflow_without_changing_data(browser_page):
     page.on("pageerror", lambda error: page_errors.append(str(error)))
     views = [
         ("reports/analytics", ".report-layout"),
-        ("operations/main/control", ".control-layout"),
+        ("operations/main/control", ".control-workspace-root"),
         ("operations/main/rules", ".ems-reference-grid"),
         ("settings/main/users", ".users-reference-layout"),
         ("plants/map", ".map-reference-layout"),
@@ -61,8 +61,26 @@ def test_reference_compositions_reflow_without_changing_data(browser_page):
     page.get_by_label("Plant scope", exact=True).select_option("SIM-SITE-0")
     page.goto(origin + "/#overview/main/overview")
     expect(page.locator(".site-dashboard-grid")).to_be_visible()
-    expect(page.locator(".site-dashboard-grid > .card")).to_have_count(11)
-    assert page.locator(".dashboard-chart").bounding_box()["x"] > page.locator(".dashboard-flow").bounding_box()["x"]
+    for section in (".dashboard-flow", ".dashboard-energy", ".dashboard-equipment", ".dashboard-alerts"):
+        expect(page.locator(section)).to_be_visible()
+    supporting = page.locator(".dashboard-supporting")
+    expect(supporting).not_to_have_attribute("open", "")
+    expect(supporting.locator(".dashboard-weather-popover")).to_have_count(0)
+    expect(page.locator(".dashboard-flow-weather")).to_be_visible()
+    supporting.locator("summary").first.press("Enter")
+    expect(supporting.locator(".dashboard-actions")).to_be_visible()
+    expect(page.get_by_role('tab', name='Energy', exact=True)).to_be_visible()
+    chart_box = page.locator(".dashboard-chart").bounding_box()
+    flow_box = page.locator(".dashboard-flow").bounding_box()
+    trends_box = page.locator(".plant-trends").bounding_box()
+    energy_box = page.locator(".dashboard-energy").bounding_box()
+    assert chart_box["y"] > flow_box["y"]
+    if page.locator(".overview-history-empty").is_visible():
+        assert abs(chart_box["width"] - energy_box["width"]) < 2
+        assert energy_box["y"] >= trends_box["y"] + trends_box["height"] - 1
+    else:
+        assert abs(chart_box["width"] - flow_box["width"]) < 2
+        assert abs(trends_box["y"] - energy_box["y"]) < 2
     assert not page_errors
 
 

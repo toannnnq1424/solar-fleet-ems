@@ -1,5 +1,6 @@
 """Local UI contracts; intercepted credentials are synthetic and never sent to GoodWe."""
 
+import pytest
 from conftest import login
 from playwright.sync_api import expect
 
@@ -14,7 +15,11 @@ def open_form(page, origin):
     return dialog
 
 
-def test_semsplus_form_consent_server_password_clear_and_no_fake_inventory(browser_page):
+@pytest.mark.parametrize(("failure", "message"), [
+    ("goodwe_authentication_failed", "Not linked. Check the SEMS+ server"),
+    ("goodwe_login_request_rejected", "SEMS+ rejected the sign-in request (100004)"),
+])
+def test_semsplus_form_consent_server_password_clear_and_no_fake_inventory(browser_page, failure, message):
     page, origin = browser_page
     login(page, origin, 'ui-admin')
     dialog = open_form(page, origin)
@@ -34,7 +39,7 @@ def test_semsplus_form_consent_server_password_clear_and_no_fake_inventory(brows
     def respond(route):
         calls.append(route.request.post_data_json)
         route.fulfill(status=400 if len(calls) == 1 else 201, json=(
-            {'detail': 'goodwe_authentication_failed'} if len(calls) == 1 else
+            {'detail': failure} if len(calls) == 1 else
             {'id': 'SYNTHETIC-only', 'state': 'AUTHENTICATED', 'inventory_synced': False, 'write_enabled': False}))
 
     page.route('**/api/connections/goodwe', respond)
@@ -46,7 +51,7 @@ def test_semsplus_form_consent_server_password_clear_and_no_fake_inventory(brows
     dialog.get_by_role('checkbox').check()
     dialog.get_by_role('button', name='Authenticate & link read-only', exact=True).click()
     expect(dialog.get_by_label('SEMS+ password', exact=True)).to_have_value('')
-    expect(dialog).to_contain_text('Not linked. Check the SEMS+ server')
+    expect(dialog).to_contain_text(message)
     expect(dialog.get_by_label('Account server', exact=True)).to_be_enabled()
     dialog.get_by_label('SEMS+ password', exact=True).fill('SYNTHETIC-password')
     dialog.get_by_role('button', name='Authenticate & link read-only', exact=True).click()

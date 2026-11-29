@@ -16,6 +16,7 @@ from pydantic import Field
 
 from .domain import Model, Role, SafetyError, utcnow
 from .security import principal, session_user
+from .vendor_errors import VendorRequestError
 
 
 class ReadKeyForm(Model):
@@ -136,7 +137,10 @@ def install_accounts(app, controller, admin):
                         revalidate()
                         mark("devices", "PASS", count=len(found), scope="FIRST_PLANT")
                         if found:
-                            serial = found[0].get("deviceSn")
+                            # Inventory can place a collector before its inverter.
+                            # Prefer an inverter for the single reading probe.
+                            sample = next((row for row in found if row.get("deviceType") == "INVERTER"), found[0])
+                            serial = sample.get("deviceSn")
                             if not isinstance(serial, str) or not serial:
                                 raise SafetyError("device_identity_invalid")
                             readings = await adapter.latest([serial])
@@ -158,9 +162,13 @@ def install_accounts(app, controller, admin):
             except asyncio.CancelledError:
                 result["state"] = "INTERRUPTED"
                 raise
-            except (SafetyError, TimeoutError):
+            except (SafetyError, TimeoutError) as exc:
                 result["state"] = "FAILED"
                 result["reason"] = "connection_check_failed"
+                if isinstance(exc, VendorRequestError):
+                    result["vendor_diagnostic"] = exc.diagnostic.model_dump(mode="json")
+                    if exc.diagnostic.operation == "AUTHENTICATION" and exc.diagnostic.stage == "BUSINESS_RESPONSE":
+                        mark("api", "PASS")
                 target = next((c for c in result["checks"] if c["state"] == "NOT_CHECKED"), None)
                 if target:
                     target["state"] = "FAILED"

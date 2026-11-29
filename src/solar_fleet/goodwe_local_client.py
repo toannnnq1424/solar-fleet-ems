@@ -1,55 +1,79 @@
-"""GoodWe Local Network Inverter Client & Protocol Engine.
+"""GoodWe local reader construction plus legacy offline codecs and simulator.
 
-Independently implemented for Solar Fleet EMS.
-Researched and derived from community integration knowledge:
-goodwe-master (MIT License, author Martin Landa & community).
-Supports local direct communication with GoodWe hybrid and string inverters
-over UDP port 8899 / Modbus TCP port 502 without vendor cloud dependency.
-
-Key Capabilities:
-- Multi-Family Protocol Support:
-  * ET / EH / BT / BH / GEH series: 3-phase and high-voltage hybrid inverters
-    communicating via Modbus RTU over UDP (default comm_addr 0xF7 = 247 or 0x7F = 127).
-  * ES / EM / BP series: Single-phase hybrid inverters communicating via AA55 binary frames.
-  * DT / MS / NS / SDT / SMT series: Grid-tied string inverters.
-- Modbus RTU over UDP Frame Codec:
-  * Standard Modbus CRC-16 (poly 0xA001, init 0xFFFF).
-  * Read holding registers (FC 0x03), write single register (FC 0x06), write multiple (FC 0x10).
-- Detailed Telemetry Decoders:
-  * ET Series Running Data (Registers 35100..35220): Dual or Quad MPPT PV voltages/powers,
-    3-phase grid output voltages/currents/powers, signed grid import/export active power,
-    3-phase backup (UPS) load powers, battery voltage/current/power, comprehensive energy counters.
-  * ET Series BMS Pack Telemetry (Registers 37000..37023): Battery SOC %, SOH %, temperature,
-    charge/discharge current limits, min/max cell voltages and temperatures, BMS alarm bitmaps.
-  * ET Series Smart Meter Telemetry (Registers 36000..36043): 3-phase active/reactive powers,
-    power factor, export/import kWh counters.
-  * ES Series Running Data (AA55 frame): PV1/PV2, battery, grid, backup, and load metrics.
-- Fleet Parameter Compilers with Safety Gating:
-  * Operation Modes (Register 47000): General (0), Off Grid (1), Backup (2), Eco (3), Peak Shaving (4), Self Use (5).
-  * Export Limitation (Registers 47509 & 47510): Enable toggle (0/1) and export limit in Watts.
-  * Battery Protection Cutoff SOC (Register 47500): 10..100%.
-  * Eco Mode V1 TOU Windows (Registers 47515..47530): 4 daily time-of-use slots with start/end time and power %.
-  * All parameter write operations are strictly gated behind LOCKED_PENDING_HARDWARE_ACCEPTANCE.
-- Telemetry Normalizer: Seamlessly translates GoodWe local payloads into standard Solar Fleet EMS schema.
+Production local reads use adapters.goodwe_local and its optional MIT goodwe
+dependency with the bound goodwe_transport repair. The reader factory validates
+transport/port before construction;
+it performs no I/O. The old parameter compilers were withdrawn after source review:
+they lacked family applicability and some encoded incorrect settings. Keeping
+their entry points as explicit errors prevents callers obtaining misleading
+write packets. The legacy client remains an offline simulator, not a control adapter.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Tuple
+
+if TYPE_CHECKING:
+    from .adapters.goodwe_local import GoodWeLocalAdapter
 
 # ---------------------------------------------------------------------------
 # Constants & Enums
 # ---------------------------------------------------------------------------
 
 GOODWE_UDP_PORT = 8899
+GOODWE_TCP_PORT = 502
 DEFAULT_COMM_ADDR = 0xF7  # 247
 FALLBACK_COMM_ADDR = 0x7F  # 127
 
 MODBUS_READ_CMD = 0x03
 MODBUS_WRITE_CMD = 0x06
 MODBUS_WRITE_MULTI_CMD = 0x10
+
+
+def create_goodwe_local_adapter(
+    address: str,
+    *,
+    transport: Literal["goodwe_udp", "modbus_tcp"],
+    port: int | None = None,
+    timeout: float = 2.0,
+    retries: int = 3,
+    family: str | None = None,
+    comm_addr: int = 0,
+    device_sn: str | None = None,
+) -> GoodWeLocalAdapter:
+    """Construct one read-only adapter without changing the selected transport.
+
+    Pinned goodwe selects UDP only for port 8899, TCP for every other port.
+    Consequently a custom UDP port or TCP port 8899 must be rejected before
+    constructing the adapter. An omitted port uses the selected transport's
+    default; an explicit port is never rewritten or tried on another transport.
+    Callers must preserve port omission rather than prefill a generic TCP default.
+    """
+    if transport not in ("goodwe_udp", "modbus_tcp"):
+        raise ValueError("GOODWE_LOCAL_TRANSPORT_INVALID")
+    if port is None:
+        port = GOODWE_UDP_PORT if transport == "goodwe_udp" else GOODWE_TCP_PORT
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("GOODWE_LOCAL_PORT_INVALID")
+    if (transport == "goodwe_udp") != (port == GOODWE_UDP_PORT):
+        raise ValueError("GOODWE_LOCAL_TRANSPORT_PORT_MISMATCH")
+    if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("GOODWE_LOCAL_TIMEOUT_INVALID")
+    if type(retries) is not int or retries < 0:
+        raise ValueError("GOODWE_LOCAL_RETRIES_INVALID")
+
+    from .adapters.goodwe_local import GoodWeLocalAdapter
+
+    adapter = GoodWeLocalAdapter(
+        address=address, port=port, timeout=timeout, retries=retries,
+        family=family, comm_addr=comm_addr, device_sn=device_sn,
+    )
+    adapter.transport = transport
+    return adapter
+
 
 # Operation Modes (Register 47000)
 OPERATION_MODES = {
@@ -184,6 +208,13 @@ def calculate_modbus_crc16(data: bytes) -> int:
 
 def build_modbus_rtu_request(comm_addr: int, cmd: int, offset: int, value: int) -> bytes:
     """Construct Modbus RTU request frame with little-endian CRC16."""
+    if any(type(x) is not int for x in (comm_addr, cmd, offset, value)):
+        raise ValueError("Modbus fields must be integers")
+    if not (1 <= comm_addr <= 247 and cmd in (MODBUS_READ_CMD, MODBUS_WRITE_CMD)
+            and 0 <= offset <= 65535 and 0 <= value <= 65535):
+        raise ValueError("Modbus field out of range or unsupported function")
+    if cmd == MODBUS_READ_CMD and not 1 <= value <= 125:
+        raise ValueError("Modbus read count out of range")
     data = bytearray(6)
     data[0] = comm_addr & 0xFF
     data[1] = cmd & 0xFF
@@ -443,68 +474,18 @@ def normalize_goodwe_et_to_ems(tel: GoodWeEtTelemetry) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def compile_goodwe_operation_mode(mode: str) -> Dict[str, Any]:
-    """Compile GoodWe Inverter Operation Mode (Register 47000)."""
-    mode_map = {
-        "general": (0, "General Mode (Self-consumption)"),
-        "off_grid": (1, "Off-Grid Mode"),
-        "backup": (2, "Backup Mode (UPS priority)"),
-        "eco": (3, "Eco Mode (TOU schedule)"),
-        "peak_shaving": (4, "Peak Shaving Mode"),
-        "self_use": (5, "Self Use Mode"),
-    }
-    key = mode.lower().replace(" ", "_")
-    if key not in mode_map:
-        raise ValueError(f"Invalid mode '{mode}'. Allowed: {list(mode_map.keys())}")
-
-    val, desc = mode_map[key]
-    req_bytes = build_modbus_rtu_request(DEFAULT_COMM_ADDR, MODBUS_WRITE_CMD, 47000, val)
-
-    return {
-        "status": "LOCKED_PENDING_HARDWARE_ACCEPTANCE",
-        "register": 47000,
-        "value": val,
-        "description": desc,
-        "frame_hex": req_bytes.hex(),
-        "reason": "GoodWe operation mode write compiled. Hardware acceptance gate active.",
-    }
+    """Withdraw the single-register shortcut for a multi-step family operation."""
+    raise ValueError("GOODWE_LOCAL_CONTROL_CONTRACT_UNAVAILABLE")
 
 
 def compile_goodwe_export_limit(enabled: bool, limit_watts: int) -> Dict[str, Any]:
-    """Compile GoodWe Grid Export Limitation (Registers 47509 & 47510)."""
-    if not (0 <= limit_watts <= 100000):
-        raise ValueError(f"Export limit out of bounds (0..100,000 W): {limit_watts}")
-
-    en_val = 1 if enabled else 0
-    req_en = build_modbus_rtu_request(DEFAULT_COMM_ADDR, MODBUS_WRITE_CMD, 47509, en_val)
-    req_limit = build_modbus_rtu_request(DEFAULT_COMM_ADDR, MODBUS_WRITE_CMD, 47510, limit_watts)
-
-    return {
-        "status": "LOCKED_PENDING_HARDWARE_ACCEPTANCE",
-        "registers": {
-            47509: en_val,
-            47510: limit_watts,
-        },
-        "frames_hex": [req_en.hex(), req_limit.hex()],
-        "enabled": enabled,
-        "limit_watts": limit_watts,
-        "reason": "GoodWe export limitation write compiled. Hardware acceptance gate active.",
-    }
+    """No brand-wide address, unit, width or accepted range is established."""
+    raise ValueError("GOODWE_LOCAL_CONTROL_CONTRACT_UNAVAILABLE")
 
 
 def compile_goodwe_battery_cutoff_soc(soc_pct: int) -> Dict[str, Any]:
-    """Compile GoodWe Battery Protection Cutoff SOC % (Register 47500)."""
-    if not (10 <= soc_pct <= 100):
-        raise ValueError(f"Cutoff SOC out of bounds (10..100%): {soc_pct}")
-
-    req = build_modbus_rtu_request(DEFAULT_COMM_ADDR, MODBUS_WRITE_CMD, 47500, soc_pct)
-
-    return {
-        "status": "LOCKED_PENDING_HARDWARE_ACCEPTANCE",
-        "register": 47500,
-        "value": soc_pct,
-        "frame_hex": req.hex(),
-        "reason": "GoodWe battery cutoff SOC write compiled. Hardware acceptance gate active.",
-    }
+    """47500 is SoC protection, not a percentage threshold in inspected ET."""
+    raise ValueError("GOODWE_LOCAL_CONTROL_CONTRACT_UNAVAILABLE")
 
 
 def compile_goodwe_eco_mode_v1_window(
@@ -514,39 +495,8 @@ def compile_goodwe_eco_mode_v1_window(
     power_pct: int,
     enable: bool = True,
 ) -> Dict[str, Any]:
-    """Compile GoodWe Eco Mode Group 1..4 (Registers 47515..47530)."""
-    if not (1 <= group_idx <= 4):
-        raise ValueError(f"Eco mode group out of bounds (1..4): {group_idx}")
-    if not (0 <= power_pct <= 100):
-        raise ValueError(f"Power percentage out of bounds (0..100%): {power_pct}")
-
-    start_parts = [int(p) for p in start_time.split(":")]
-    stop_parts = [int(p) for p in stop_time.split(":")]
-    if len(start_parts) != 2 or len(stop_parts) != 2:
-        raise ValueError("Time must be formatted as 'HH:MM'")
-
-    # Base register for group: 47515 + (group_idx - 1) * 4
-    base_reg = 47515 + (group_idx - 1) * 4
-    switch_reg = base_reg + 3
-
-    # Time encoding: (start_h << 8) | start_m, (stop_h << 8) | stop_m
-    val_start = (start_parts[0] << 8) | start_parts[1]
-    val_stop = (stop_parts[0] << 8) | stop_parts[1]
-    val_power = power_pct
-    val_switch = 1 if enable else 0
-
-    return {
-        "status": "LOCKED_PENDING_HARDWARE_ACCEPTANCE",
-        "group": group_idx,
-        "registers": {
-            base_reg: val_start,
-            base_reg + 1: val_stop,
-            base_reg + 2: val_power,
-            switch_reg: (val_switch << 8),
-        },
-        "description": f"Group {group_idx}: {start_time}-{stop_time} @ {power_pct}% (Active={enable})",
-        "reason": "GoodWe Eco Mode schedule compiled. Hardware acceptance gate active.",
-    }
+    """Schedule layout/switch encoding depends on driver and firmware generation."""
+    raise ValueError("GOODWE_LOCAL_CONTROL_CONTRACT_UNAVAILABLE")
 
 
 # ---------------------------------------------------------------------------
@@ -554,10 +504,10 @@ def compile_goodwe_eco_mode_v1_window(
 # ---------------------------------------------------------------------------
 
 class GoodWeLocalClient:
-    """Client for communicating with GoodWe inverters over local UDP/TCP.
+    """Legacy offline simulator; production reads use GoodWeLocalAdapter.
 
-    Supports simulated loopback mode and real network socket transports.
-    Enforces strict default read-only safety gates.
+    This class has no transport and cannot execute commands. The legacy
+    ``unlocked`` boolean is not command-engine authorization.
     """
 
     def __init__(
@@ -618,7 +568,7 @@ class GoodWeLocalClient:
             tel = decode_et_telemetry_registers(mock_regs, inverter_sn="GW10K-ET-1023", model_name="GW10K-ET 3-Phase")
             return normalize_goodwe_et_to_ems(tel)
 
-        raise NotImplementedError("Real UDP transport is activated via controller worker.")
+        raise NotImplementedError("Use the configured GoodWeLocalAdapter for real local reads.")
 
     def execute_command_safely(
         self,

@@ -9,12 +9,12 @@ Giao diện login Northbound chính thức dùng `userName` và `systemCode`; Sy
 ## Trình tự đề nghị
 
 1. Giữ tài khoản chủ nhà máy hiện tại. Xác định máy chủ/vùng FusionSolar đang dùng.
-2. Nhờ quản trị viên công ty lắp đặt hoặc hỗ trợ Huawei kiểm tra khả năng cấp **Northbound API account chỉ đọc**.
-3. Gửi mục đích, nhà máy thực sự được phép, danh sách dữ liệu muốn đọc, thời hạn và tần suất.
-4. Đề nghị cấp tài khoản API, System Code, base URL đúng vùng và tài liệu áp dụng. Yêu cầu xác nhận rõ quyền đọc/ghi và cách thu hồi.
+2. Quản trị viên công ty vào **System → Company Management → Company Management → Northbound Management → Add** trong SmartPVMS 26.3.0. Chọn nhà máy, thời hạn và năng lực API. Chủ trạm có thể quản lý và thu hồi tại **Plants → Plant → Northbound Authorization**.
+3. Gửi mục đích, nhà máy được phép, dữ liệu giám sát, thao tác điều khiển cần thử, thời hạn và tần suất. Hỏi Huawei thao tác điều khiển được cấp qua Northbound hay qua tích hợp SmartLogger riêng cho model/trạm.
+4. Nhận tài khoản API, System Code và base URL đúng vùng qua kênh được chỉ định. Xác nhận quyền theo thiết bị, tài liệu gửi lệnh, trạng thái cuối và đọc lại cấu hình.
 5. Nếu muốn phục vụ nhiều chủ nhà độc lập, hỏi mô hình ủy quyền được hãng hỗ trợ; không coi tài khoản API của một công ty tự truy cập được mọi tài khoản.
 
-Các bước 2–5 là quy trình liên hệ đề xuất, **không phải đường menu đã xác minh**. Không hướng dẫn giả định mọi tài khoản người dùng đều có Northbound Management. Nếu thiếu menu, hỏi quản trị viên/hãng; không khai sai vai trò để đăng ký.
+Đường menu ở bước 2 có trong hướng dẫn SmartPVMS 26.3.0. Sự hiện diện trên tài khoản cụ thể còn phụ thuộc vai trò, phiên bản và vùng. [Hướng dẫn quản trị viên](https://info.support.huawei.com/Energy/info/en_US/solar/docView/EDOC1100612098) · [Hướng dẫn chủ trạm](https://info.support.huawei.com/Energy/info/en_US/solar/docView/EDOC1100612094)
 
 ## Dùng với SolarOne
 

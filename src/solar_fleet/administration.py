@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
 from fastapi import Depends, HTTPException, Request
 from pydantic import Field, SecretStr
 
-from .control import binding_fingerprint, fresh
-from .domain import CommandStatus, Model, Role, SafetyError
+from .configuration_acquisition import observation_audit
+from .configuration_read import read_configuration
+from .control import binding_fingerprint, fresh, valid_readback_observation, verify_semantic_readback
+from .control_receipts import delivery_summary, recorded_receipts
+from .domain import CommandStatus, Model, Role, SafetyError, utcnow
 from .security import authorize_control, password_hash, session_user
 from .transport_guard import guarded_read
 
@@ -90,7 +94,9 @@ def install_administration(app, controller, user, admin):
             for r in reversed(store.audit_rows("control"))
             if r["body"].get("command_id") == id or r["body"].get("plan_id") == id
         ]
-        return {"command": command, "plan": plan, "events": events}
+        delivery = delivery_summary(store, plan)
+        return {"command": command, "plan": plan, "events": events,
+                **({"delivery": delivery} if delivery is not None else {})}
 
     @app.post("/api/commands/{id}/reconcile")
     async def reconcile(id: str, request: Request, who=Depends(user)):
@@ -137,20 +143,36 @@ def install_administration(app, controller, user, admin):
             if current["status"] != "TIMEOUT":
                 raise SafetyError("command_changed_reload")
             orders = json.loads(current["order_ids"])
-            if not orders:
+            protocol_receipts = recorded_receipts(store, plan)
+            if not orders and not protocol_receipts:
                 raise SafetyError("missing_vendor_order_manual_investigation_required")
+            if len(orders) + len(protocol_receipts) != len(plan.calls):
+                raise SafetyError("command_delivery_evidence_incomplete")
+            # TIMEOUT is recorded after the possible dispatch. Preview time can
+            # precede a queued send by minutes and cannot verify its outcome.
+            try:
+                readback_after = datetime.fromisoformat(current["updated_at"])
+                if readback_after.tzinfo is None or readback_after > utcnow():
+                    raise ValueError
+                if any(r.confirmed_at > readback_after for r in protocol_receipts):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError, OverflowError):
+                raise SafetyError("reconciliation_time_unverified") from None
             outcomes = []
             for order in orders:
                 outcomes.append(await guarded_read(revalidate, adapter.order, order))
                 revalidate()
             if any(o.state == "PENDING" for o in outcomes):
                 raise SafetyError("vendor_order_still_pending")
-            config = await guarded_read(revalidate, adapter.configuration, device)
+            config = await read_configuration(revalidate, adapter, device, dynamic_read=True)
             revalidate()
-            fresh(config, after=plan.created_at)
+            observation = fresh(config, after=readback_after, device=device)
             if not all(key in config.values for key in plan.expected):
                 raise SafetyError("readback_fields_incomplete")
-            matched = all(config.values[key] == value for key, value in plan.expected.items())
+            readback = {key: config.values[key] for key in plan.expected}
+            if not valid_readback_observation(readback, plan.expected):
+                raise SafetyError("device_configuration_values_unverified")
+            matched = verify_semantic_readback(readback, plan.expected, plan.intent)
             succeeded = all(o.state == "SUCCEEDED" for o in outcomes)
             status = CommandStatus.VERIFIED if succeeded and matched else CommandStatus.FAILED
             with store.transaction():
@@ -161,7 +183,7 @@ def install_administration(app, controller, user, admin):
                     error=None
                     if status == CommandStatus.VERIFIED
                     else "terminal_order_reconciled_with_observed_state",
-                    readback=config.values,
+                    readback=readback,
                 )
                 store.audit(
                     "control",
@@ -171,6 +193,7 @@ def install_administration(app, controller, user, admin):
                         "operator": who.id,
                         "vendor_terminal": True,
                         "matched": matched,
+                        "observation": observation_audit(observation),
                     },
                     command["site_id"],
                 )

@@ -1,15 +1,869 @@
+> 29/11/2026 — Đối chiếu toàn bộ 37 thiết bị, nối công suất tác dụng công tơ SEMS+ HK vào Giám sát và sắp xếp, hiển thị mã sản phẩm và giờ nguồn collector Deye. Đã xử lý giới hạn lấy kết quả cùng order Deye và giữ số ngày SVE khi lịch sử gián đoạn. Còn cần nguồn đo của 13 collector Deye và logger SEC3000C tại trạm. [Độ phủ từng nhóm](vendor-feature-backlog-2026-10-05.md#equipment-coverage-and-collection-recovery-29-nov).
+
+> 29/11/2026 — SVE đọc trạng thái Remote Setting trước khi lấy giá trị cloud. SEC3000C có hạn thời gian xuyên suốt và chẩn đoán thiếu gán Local Agent. Deye đọc thêm công suất pin từ hai chiều cùng mẫu. Điều khiển hiện trường hồ sơ và đặc tả đọc lại theo thiết bị. [Bảng điều kiện còn mở](vendor-feature-backlog-2026-10-05.md#vendor-source-and-control-acceptance-29-nov).
+
+> 29/11/2026 — Tách số đo công suất khỏi lịch sử ở ba hãng, nối công suất mới và số gần nhất vào Bản đồ, và đối chiếu báo cáo vận hành thật tại 9/9 trạm Deye cùng SEMS+ HK và SVE. Đã nối hai đường đọc bản lưu Remote Setting SVE, tài khoản hiện trả rỗng. [Tiến độ và bằng chứng](vendor-feature-backlog-2026-10-05.md#station-power-and-operation-reports-29-nov).
+
+> 29/11/2026 — Bổ sung số đo điện theo thiết bị, yêu cầu đọc cấu hình Deye, đọc hàng cụm pin và giờ cập nhật logger SEMS+, cùng số đo theo pha/cổng pin SVE. Kiểm chứng vật lý cần thiết bị đã định danh, dữ liệu đúng điểm đo và đọc lại độc lập. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 29/11/2026 — Đã bỏ đường phân cách lặp, tự phục hồi khi thiếu lượt đọc, xác minh 43/43 nhóm biểu đồ ngày do 13 biến tần Deye công bố và mở đường tự đọc Tổng quan cho SEMS+ HK. SVE giữ xu hướng PV khi kênh khác lỗi.
+
+> 29/11/2026 — Đã sửa mốc cuối loại trừ ở Deye và thấy sáu trường điện năng ngày của trạm Deye tham chiếu qua SolarOne. Đã kiểm lịch sử trạm và bổ sung nguồn GoodWe/SVE.
+
+> 29/11/2026 — So sánh tuần/tháng đủ 10/11 trạm, khoảng 26–28/11 đủ 11/11, năm đủ 2/11 qua lượt thật. Đã đối chiếu tổng AC Deye và thẻ thời tiết. Tiếp tục lịch sử Deye theo thiết bị, dữ liệu logger/cụm pin và khả năng ghi đã nghiệm thu. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 29/11/2026 — Đã tìm nguyên nhân parser xu hướng Deye và đối chiếu điện năng ngày bằng báo cáo DeyeCloud. Tổng quan tự đọc theo trang, có cache có thời hạn và ngăn Tham số/Điều khiển đọc nhóm được adapter công bố. Tiếp tục đối chiếu trường tích lũy và các trường logger/cụm pin, rồi kiểm từng khả năng điều khiển đủ chứng cứ. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 29/11/2026 — Tổng quan có kết nối, cảnh báo, công suất lắp đặt và xu hướng. SEMS+ HK có bộ chọn kỳ để đếm cảnh báo trên tối đa hai biến tần đã liên kết. SVE cộng xu hướng theo mốc trùng đủ mẫu. Đã đối chiếu bộ chọn kỳ trên phiên SolarOne thật với hai biến tần trạm kiểm thử GoodWe. Tiếp tục đối chiếu xu hướng và kiểm nguồn các trường collector/logger/cụm pin. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 28/11/2026 — SEC3000C v06 có 16 trường đọc qua Local Agent, gồm các mức đặt hiện hành. Danh mục collector Deye được kiểm đủ trang, nhiệt độ BMS SVE bám cách hiển thị của hãng và ba cụm CSS trùng đã được gộp. Tiếp tục ghép Local Agent ở trạm, đối chiếu các trường và telemetry còn thiếu, rồi nghiệm thu lệnh trên đúng model và firmware. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 28/11/2026 — Đã đối chiếu đọc cấu hình Deye, nhận diện SEMS+ / SVE và giao diện theo phạm vi thiết bị trong phiên thật. Còn thiếu dữ liệu theo loại thiết bị và nghiệm thu thao tác trên phần cứng. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+
+> 28/11/2026 — UI-WORKSPACE-08 nối lịch sử báo động và cảnh báo SVE với phiếu theo dõi, mở báo cáo biến tần cùng ngày và thu gọn thanh thao tác báo cáo. Tiếp tục xác minh hợp đồng SVE, quyền theo model và nghiệm thu trên phiên đăng nhập thật. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 28/11/2026 — UI-WORKSPACE-07 đưa Tổng quan nhà máy về hai cột thẳng hàng và áp dụng khung danh sách, bộ lọc và bảng từ CSS chung. Đã kiểm viewport rộng và hẹp. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint) · [Đối chiếu](evidence/ui-sems-reference-2026-11-28.md#bố-cục-tổng-quan-và-danh-sách-thiết-bị-trong-ảnh-bổ-sung).
+
+> 28/11/2026 — UI-WORKSPACE-06 chỉnh chiều sâu ở mép thẻ và menu nổi, dùng lại trạng thái dòng điện để quyết định vòng nào được tô sáng và đo ảnh hai theme. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint) · [Dải màu từ ảnh gốc](evidence/ui-sems-reference-2026-11-28.md#độ-sáng-ở-mép-và-chiều-sâu-của-bề-mặt).
+
+> 28/11/2026 — UI-WORKSPACE-05 đã chỉnh màu vùng bao, nút chính và dấu chọn. Đã kiểm hai theme và 15 mục điều hướng bằng Chromium cô lập. Duyệt bằng phiên Codex đã đăng nhập còn mở. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint) · [Đối chiếu màu](evidence/ui-sems-reference-2026-11-28.md#đo-lại-màu-sau-phản-hồi-về-vùng-bao-và-màu-đỏ).
+
+> 28/11/2026 — UI-WORKSPACE-04 giảm bước ở Tổng quan, màn nhà máy, Thiết bị, Báo động và Báo cáo. Đã đo ảnh gốc trước lượt chỉnh cuối về bố cục và màu. Bản cục bộ đã cập nhật. Kiểm giao diện đã đăng nhập trong Codex và đối chiếu nguồn hãng còn mở. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint) · [Số đo](evidence/ui-sems-reference-2026-11-28.md) · [Lộ trình](implementation-status.md#ui-workspace-04-next).
+
+> 28/11/2026 — UI-WORKSPACE-03 đã có theme trắng–đen và theme tối nhấn đỏ, giảm số bước ở danh mục, lịch và báo cáo. Đã nối quan hệ collector Deye qua interface chung và sửa tổng hợp PV theo ngày của SVE. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint) · [Việc còn mở](implementation-status.md#việc-còn-mở-sau-ui-workspace-03).
+
+> 28/11/2026 — UI-WORKSPACE-02 đã tổ chức lại bố cục trên các luồng chính. GoodWe, SVE và Deye đã kiểm trong Codex với dữ liệu thật. Nghiệm thu vật lý và quyền hãng còn mở. [Bản sửa](vendor-feature-backlog-2026-10-05.md#ui-workspace-02) · [Lộ trình](implementation-status.md#lộ-trình-sau-đợt-ui-workspace-02).
+
+> 28/11/2026 — Đã xác thực Deye thật và xác minh UI nhà máy trong Codex. Còn telemetry collector/bank, hợp đồng SVE và nghiệm thu điều khiển. [Deye](vendor-feature-backlog-2026-10-05.md#deye-auth-ttl-01) · [UI](vendor-feature-backlog-2026-10-05.md#ui-plant-scope-01).
+
+> 28/11/2026 — GW-COLLECTION-01 đã xác minh đủ phản hồi SEMS+ 10/10 theo lô và SVE 1/1. Đã hiển thị riêng độ phủ phản hồi và số đo. Còn kiểm nguồn logger/bank pin và phiên giao diện tích hợp. [Backlog](vendor-feature-backlog-2026-10-05.md#gw-collection-01).
+
+> 28/11/2026 — Đã khôi phục `ui-admin`, bật điều khiển trên controller cục bộ và xác nhận hai hãng tiếp tục đồng bộ. Kiểm giao diện thật và quyền thiết bị còn mở. [Kết quả](implementation-status.md#khôi-phục-quản-trị-và-bật-điều-khiển-cục-bộ--28112026) · [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 28/11/2026 — Khôi phục mật khẩu cục bộ qua CLI và chốt kiểm nguồn/quyền trước khi xuất báo cáo nhiều biến tần. [Kết quả](implementation-status.md#giữ-kết-quả-khi-lỗi-đọc-và-khôi-phục-đăng-nhập--28112026) · [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 28/11/2026 — Đọc kỳ lịch báo cáo đã khép từ SEMS+ HK và SVE theo từng nhà máy. Đối chiếu lại nguồn và quyền trước khi xuất tệp. [Kết quả](implementation-status.md#đọc-đúng-kỳ-báo-cáo-đã-khép--28112026) · [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 28/11/2026 — Chặn cấu hình Deye thiếu bằng chứng đọc mới, dùng một thời hạn cho chuỗi thực thi lệnh và hiển thị giới hạn lịch sử EMS. [Kết quả](implementation-status.md#đọc-lại-cấu-hình-deye-và-thời-hạn-lệnh--28112026) · [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 28/11/2026 — Gửi bổ sung ticket SOLARMAN #35251, đồng bộ theo tài khoản và nối EMS với lịch sử hiệu chỉnh. [Kết quả](implementation-status.md#đồng-bộ-theo-tài-khoản-và-lịch-sử-ems-đã-hiệu-chỉnh--28112026) · [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 28/11/2026 — Sửa giới hạn pin, TOU, đầu vào EMS, liên kết Local và cách đọc Modbus. Cổng Deye đã tạo ứng dụng với ba phạm vi. [Kết quả và lộ trình](implementation-status.md#kiểm-toán-ems-local-agent-và-cấp-quyền-deye--28112026).
+
+> 28/11/2026 — Cấp quyền hãng gồm giám sát và điều khiển theo trạm. Đối chiếu quy trình cấp ứng dụng, ticket, vai trò và quyền theo model. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 27/11/2026 — Đang rà Lịch báo cáo và Báo cáo trạm từ phiên Codex hiện tại. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 27/11/2026 — Báo cáo trạm thử lại theo từng nhà máy, giữ kỳ và kết quả đã có. Đã mở được màn đăng nhập SolarOne trong Codex. [Phạm vi và kiểm chứng](implementation-status.md#thử-lại-báo-cáo-theo-nhà-máy--27112026).
+
+> 27/11/2026 — Lịch báo cáo mở đường dẫn đúng kỳ. Có thể ghi nhận đã xem trong kỳ và tải Excel theo nhà máy. Máy chủ cục bộ đã nạp bản mới. Đối chiếu giao diện và tệp gốc trong phiên đăng nhập vẫn còn mở. [Phạm vi và kiểm chứng](implementation-status.md#mở-lại-kỳ-báo-cáo-và-tải-excel-theo-nhà-máy--27112026).
+
+> 27/11/2026 — So sánh nhiều biến tần dùng các kỳ mà danh mục thiết bị cùng hỗ trợ, gồm kỳ năm khi có. Tổng quan và Dữ liệu mở báo cáo đúng biến tần, ngày và nhóm số đo. Bản ghi thu thập xác nhận hai hãng đọc thành công. Đối chiếu giao diện thật và tệp gốc vẫn còn mở. [Checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+> 20/11/2026 — Tổ chức lại bố cục ở chiều rộng sử dụng thật trong Codex. Chỉnh khung tab, danh mục nhà máy, pin và đồ thị, Tổng quan, Người dùng, tài khoản hãng, báo động, lịch và báo cáo. [Phạm vi và kiểm chứng](implementation-status.md#tổ-chức-lại-bố-cục-trong-khung-codex--20112026).
+
+> 20/11/2026 — Nâng giao diện chung và các màn vận hành. Đã thêm báo cáo 5 phút, chế độ Chart của SVE, cập nhật Kiểm tra pin theo phạm vi, bản nháp từ báo động và lịch rà soát báo cáo nội bộ. Đã kiểm đường đọc trên SolarOne thật. [Kết quả và việc còn mở](implementation-status.md).
+
+> 20/11/2026 — Đã nối số liệu cổng biến tần SVE qua interface chung, bổ sung ba chỉ số điện năng ngày và lối xem công suất cấp thiết bị. Lượt đồng bộ thật xác nhận các trường đã nhận. [Kết quả và phần còn mở](implementation-status.md#dữ-liệu-sve-và-các-màn-vận-hành--20112026).
+
+> 20/11/2026 — Danh sách thiết bị hiện rõ nhà máy, báo động có tìm kiếm cục bộ và thử lại trang, báo cáo có độ phủ theo nhà máy, Điều khiển hiện từng điều kiện. [Nghiệm thu và phần còn mở](implementation-status.md#thiết-bị-báo-động-và-dữ-liệu-báo-cáo--20112026).
+
+> 20/11/2026 — Đã rút gọn khung chung, Tổng quan, Cảnh báo và Bảo trì. Đã lưu thiết lập so sánh theo tài khoản và kiểm phạm vi trên từng nhà máy. [Nghiệm thu và phần còn mở](implementation-status.md#rà-bố-cục-và-báo-cáo--20112026).
+
+> 19/11/2026 — Tổng quan có điều hướng gọn, Báo động theo nhà máy, SVE có PV đầu vào riêng và SEMS+ HK có chiều đường nguồn–đích do hãng trả. Báo cáo so sánh xuất ZIP chứa CSV từng nhà máy. [Nghiệm thu và phần còn mở](implementation-status.md#tổng-quan-và-sơ-đồ-năng-lượng--19112026).
+
+> 19/11/2026 — Toàn bộ 5.532 ca backend với HTTP/2 đạt sau chỉnh fixture mô phỏng. [Trạng thái và lộ trình](implementation-status.md#nghiệm-thu-bổ-sung--19112026).
+
+> 19/11/2026 — Đã đối chiếu XLSX tháng của một biến tần SVE với SolarOne cho 18 ngày đã khép. Báo cáo biến tần có lối mở cổng hãng. Bằng chứng, giới hạn xác thực và bước tiếp theo nằm trong [báo cáo triển khai](implementation-status.md#gợi-ý-lộ-trình-tiếp-theo).
+
+> 19/11/2026 — Bảng và CSV so sánh dùng chung khoảng ngày cho GoodWe và SVE. Bảng tự cập nhật từ bản nhận cục bộ của các trạm đã chọn. [Gợi ý lộ trình tiếp theo](implementation-status.md#gợi-ý-lộ-trình-tiếp-theo) ưu tiên nghiệm thu đọc, báo cáo gốc và đối chiếu phạm vi công tơ.
+
+> 18/11/2026 — SolarOne đã đọc lại GoodWe SEMS+ Quốc tế. Adapter đăng nhập qua cổng quốc tế bằng HTTP/2 và chuyển đúng UUID phiên tới gateway HK. Codex kiểm một nhà máy, 10 mục thiết bị và 98 mục số đo. SVE tiếp tục đồng bộ. Xem [checkpoint và phần còn mở](vendor-feature-backlog-2026-10-05.md#resume-checkpoint). Nghiệm thu vật lý GoodWe tiếp tục hoãn.
+
+> 18/11/2026 — SVE đã có biểu đồ năm, cảnh báo hiện hành và báo cáo trạm theo lịch nguồn. Mục còn mở, bằng chứng và bước khôi phục được cập nhật ở [vendor backlog](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
 # Lộ trình sửa chữa và cải tiến Solar Fleet EMS
 
 Ngày lập: **27/09/2026**. Chủ sở hữu thực thi: người/agent làm việc trên repository này.
 
 ## 1. Hợp đồng tiếp tục
 
-**Checkpoint 09/10/2026:** user yêu cầu báo cáo, commit/push rồi dừng chờ lệnh. Xem
-[checkpoint duy nhất](vendor-feature-backlog-2026-10-05.md#resume-checkpoint), SESSION-2026-10-09-03,
-[đánh giá thật](project-assessment-2026-10-09.md) và [verification 1.894 BE/107 UI](evidence/energy-flow-ui-2026-10-09.md).
-UI-ENERGY-09/LIVE-01/GW-01 vẫn mở; 12 ảnh lưu riêng ngoài Git. E09.11 quick-control và
-ASSESS-EMS-01 đã lập bước tiếp, chưa triển khai. Commit/push theo quyền riêng lần này,
-không cấp quyền deploy/ghi thiết bị hoặc tự chạy tiếp sau bàn giao.
+**11 Nov, current handoff.** Fixed saved-report retry so a failed next-page read
+preserves the current page and access/binding failures remove its download links.
+Live SolarOne reads verified. The user deferred GoodWe physical acceptance and
+requested SVE research. The [SVE screen inventory and plan](sve-monitoring-integration-plan-vi.md)
+records native remote settings, observed data contracts, manufacturer documents,
+EVCC source review and UI reuse. The SVE read connector now covers discovery, latest readings, device charts, monthly statistics and alarm history. Account validation and remaining vendor functions are tracked separately.
+The [top backlog](vendor-feature-backlog-2026-10-05.md#resume-checkpoint)
+keeps all remaining GoodWe and SVE gaps visible.
+
+**GW78 / 11 Nov.** Added HK station status, recovery-date alarm reads, an
+acknowledgement filter with visible-row CSV and optional inverter wiring status.
+Added shared vendor documentation and an explicit saved station report list.
+The live browser verified the reads and downloaded a completed native XLSX.
+Follow up on batch report creation from SolarOne, service records, native
+alarm acknowledgement and qualified I–V/BMS results.
+Production GoodWe application and restoration verification remain open.
+[Read evidence](evidence/goodwe-hk-reads-2026-11-11.md).
+
+**GW77 / 11 Nov.** Added the optional alarm event reader and verified two
+SEMS+ alarm types. The SolarOne drawer preserves the list width and charts
+active power around the native alarm time, with a keyboard and touch
+inspector. Native acknowledgement mutation, other alarm guidance and the
+GoodWe command result/readback contract remain open.
+[Alarm evidence](evidence/goodwe-alarm-event-2026-11-11.md).
+
+**GW76 / 11 Nov.** The control workspace shows availability beside the task
+cards and opens the reported enabled mode when settings load. Journal shows
+baseline, applied change and restoration separately. Live SolarOne read and
+SEMS+ confirmed TOU is active and the inverter was charging. The production
+GoodWe result/readback contract and automatic restoration remain open.
+[Open items](vendor-feature-backlog-2026-10-05.md#resume-checkpoint) ·
+[Use and access guide](vendor-api-access-guide-vi.md).
+
+**GW75 / 11 Nov.** A scoped HK SEMS+ operation-report adapter now supplies
+1, 5, 10, 30 and 60-minute reports. Codex verified all five intervals on
+two inverters and matched sample cells at 1 and 5 minutes with SEMS+.
+Multi-inverter statistics, multi-station received statistics, plant alarm
+groups and inventory status facets use the shared interfaces. Rollout claim
+and dispatch guards now check their respective lifecycle stages.
+Continue with the vendor alarm detail contract, broader report/account scope
+and the remaining device evidence. See the [current checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint).
+
+**GW74 / 10 Nov.** Inverter operation reports can compare up to four
+inverters from one plant on a shared source time axis. Plant and device
+directories expose visible columns. Both changes were checked on the live
+SolarOne session. Continue from GW75-F1 in the
+[vendor backlog](vendor-feature-backlog-2026-10-05.md#gw75--khoảng-trống-chức-năng-cho-phiên-sau).
+The 1-minute vendor contract, batch and scheduled reports, native alarm
+acknowledgement, I–V, cell consistency and physical acceptance remain open.
+
+**GW73 / 10 Nov.** Added PV diagnostics, battery inspection, service,
+report center and vendor alarm history entry points using shared readers.
+MPPT, equipment lists, warranty and alarm detail were checked on the live
+account. I–V sweep/module configuration, cell consistency, subscriptions,
+minute report integration and vendor acknowledgements remain unbuilt.
+See the [updated UI coverage](evidence/sems-ui-coverage-2026-11-10.md).
+
+**GW72 / 10 Nov.** Reports opens the Station report and includes an Inverter
+report tab. Both rendered with authorized GoodWe data in Codex. The station
+statistics matrix uses received calendar buckets; the inverter operation
+matrix displayed 270 irregularly spaced source timestamps. SEMS+ displayed
+populated 1-minute columns, establishing the native UI behavior. The next
+integration step is to verify the available interval/report contract and
+preserve exact timestamps through the shared interface. Native bulk and
+multi-device reports and physical command/readback/restore remain open.
+
+**GW70 / 10 Nov.** Plant, equipment, alarm and comparison tables share pinned
+identity columns. Plant and chart data can update while the page stays mounted.
+Station and equipment day views expose received timestamps in a wide table or CSV.
+Source granularity, report parity, vendor IV and physical acceptance remain open.
+Codex's in-app browser tool still reports local browser use disabled.
+
+**GW69 / 10 Nov.** The work-mode panel compares successive vendor reports
+within one device view and highlights changed values with receipt times.
+Vendor alarm history now opens a detail view from the list using the selected
+record and equipment context. The requested SEMS+ change and restoration
+remain open. The current SolarOne connection still lacks the verified GoodWe
+write and restoration path, and the browser tool reported that local access
+was disabled on this turn.
+
+**GW68 / 10 Nov.** The user authorized a small physical trial. The checked
+inverter and battery port were discharging. The live catalogue and immediate
+charge drawer did not establish a low-impact standalone setting with an
+independent read and verified restoration. SolarOne has one SEMS+ integration
+and no commissioned write mapping for it. The required next input is GoodWe's
+contract for one eligible setting, including its operating scope, terminal
+result and device acquisition semantics. Zero commands and zero trial events.
+
+**GW67 / 10 Nov.** Native SEMS+ Refresh calls the settings cache. A separate
+SolarOne parent-inverter request returned two groups without verified device
+acquisition time. Historical named responses carried request IDs; numeric
+responses in the inspected page did not. The adapter now publishes the native
+inventory alias and parent-configuration scope through shared observations.
+Current command outcome and device readback remain open. [GW67 live evidence](evidence/goodwe-gw67-control-path-2026-11-10.md)
+
+**GW66 / 10 Nov.** Restarting the desktop app restored Codex access to the
+authenticated SEMS+ tab. The inverter's native history shows outcome and issue
+time for historical commands. BAT1's SOC configuration stayed the same after
+its Refresh action. The display did not identify acquisition time or source.
+The existing SolarOne database is served by one restarted read-only controller
+with fresh telemetry, zero commands and zero trial events. Next verify fresh
+configuration acquisition and result correlation before a bounded write.
+
+**GW65 / 10 Nov.** After the user granted SEMS+ access, Codex Browser Use still
+reported disabled, including after reconnecting the tool. The existing collector
+received fresh data at 12:06:18 local on its next scheduled read after GoodWe
+required reauthentication. Zero commands and zero trial events. Verify effective
+Work Browser Use, then check the current device result and acquisition contract
+in SEMS+. The account grant and browser capability are separate.
+
+**GW64 / 10 Nov.** Live collection completed two consecutive rotation batches
+on the existing read-only controller. The journal has no commands or trials.
+Codex could see the station URL in the user's context, but tab access still
+returned `Local browser use is disabled in Work settings`. The [acceptance
+checklist](hardware-acceptance.md) specifies the device identity, correlated
+command result and independent configuration acquisition required for the
+first trial. GoodWe documents separate Kafka results and parameter queries
+for authorized devices. Eligibility and semantics for the current connection
+remain unverified. Next check the native device control record and acquisition
+for one exact setting when the tab is readable, or obtain the missing contract
+from GoodWe integration support.
+
+**GW63 / 10 Nov.** Battery settings inspection marks a parent-addressed
+value ambiguous when the same address/function pair appears in multiple
+successfully parsed battery catalogues. Distinct function IDs still distinguish
+the same address. 372 backend and 10 isolated UI cases passed. Live SEMS+
+inspection waits for Local browser use and an authenticated session. The
+acquisition and application-result contracts remain open.
+
+**GW62 / 10 Nov.** The live SolarOne requested read returned two battery
+groups and eight reported numeric fields after isolating duplicate setting keys.
+Both upper SOC entries remain ambiguous. The SolarOne response has no verified
+acquisition time. The SEMS+ tab requires sign-in. Confirm one exact setting and
+the application-result contract before performing a small trial with verified
+restoration. [GW62 live evidence](evidence/goodwe-gw62-live-read-2026-11-10.md)
+
+**GW61 /28–29Oct — physical acceptance remains the current priority:**
+[GW61 integrated evidence](evidence/goodwe-gw61-integration-2026-10-28.md).
+Shared explicit correlated-cloud trials, independent acquired readback/restore,
+Journal evidence, ACK/result ownership and late-success deadline/shutdown fences
+are implemented. Final1032BE/26UI(two scopes)/Ruff93JS/registry/build passed;
+321wheel830sdist317source/private0. SoleREADONLY32674/same data after graceful
+12905 stop/vacancy/522.6s gap;0physicalcommands/trials/retainedhistories.
+Native routing correction is explicit: BAT_SYS route.deviceSn is the child,
+batterySn the parent. Settings wire uses parent+advertisedindex. The initially
+mistaken child-wire patch produced409/menu_root; its premise is corrected, not
+counted as a native success. Exact selector/context hardening remains.
+Final IAB tool was disabled, so corrected requested-read/capture/physical test
+were not performed. open_in_codex Control was queued, not confirmed visible.
+Next RSM-00 then supported IAB and one corrected parent-plus-index requested read;
+review actual current-result/acquisition semantics before installing a GoodWe
+producer/mapping, then small engine trial with explicit verified restoration.
+No repeated permission/LAN ask, cache/historical promotion, blind replay or gate
+bypass. Existing archives remain frozen.
+
+**GW60 /28Oct — callback/alarm/metadata follow-through and native QA:**
+[Current checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint),
+[336action audit](semsplus-feature-gap-audit-2026-10-28.md),
+[integration evidence](evidence/semsplus-gw60-integration-2026-10-28.md).
+Optional warranty, qualified display/component versions, catalogue and snapshot
+fixes now include row-local vendor callback diagnostics and a bounded selected-SN
+alarm page through shared interfaces. Main1015affectedBE/40alarm-callbackUI passed;
+metadata scope and earlier runs overlap. Supported IAB works: actual warranty,
+version and history QA completed; four alarms matched native, exposing a raw
+resource-label defect now repaired.90source entries synchronized. OneREADONLY
+93889 followed graceful84719stop, vacant port and69.5s gap. No new physical
+command/trial or retained history. Final151integratedUI/162.03s passed;321wheel/823sdist/317source/private0
+verified. Actual repaired alarm and97s focus-preserved inventory updates were
+captured;11-image supplement/MD/gallery/manifest delivered outside Git. Next: reviewed
+current-dispatch/fresh-acquisition contract and action-map gaps, preserving limits. Current-dispatch/fresh acquisition and reviewed
+production mapping/operator contract still block physical acceptance; do not
+replace those proofs with historical callbacks or cache. SEMS+ remains active,
+no repeated LAN/access question or permission/role/write-gate bypass.
+
+**GW59 /28Oct — tiếp SEMS+, shared UI/collection fix verified:**
+[Current checkpoint](vendor-feature-backlog-2026-10-05.md#resume-checkpoint),
+[SOC/native/UI evidence](evidence/goodwe-soc-observations-2026-10-27.md).
+Shared SOC observations/range dependency; actual Collection500 fixed at platform60s
+without changing policy; Maintenance missing-data states; compact Control serial/
+card density; collapsed native parameters preserve navigation/focus/live updates.
+223affectedBE then49cadenceBE;46control/settings/maintenanceUI,42native/liveUI and
+7cadence/auditUI passed in affected, overlapping scopes, not full-vendor acceptance.
+Ruff91JS/2registry/diff and315wheel804sdist311source/private0 checked. OneREADONLY
+75725 after graceful72940stop/portvacant/111s accountgap; actual5/10rotation,
+0commands/durablehistory,6relationships,VENDOR_ON_DEMAND. BrowserIAB2 works after
+supported reset; SolarOne autofill/SEMS retained session. Native monitor changed
+44.39→42.39kW with MPPT24/98 filter/disclosure retained, no manual vendor read.
+New185image actual-account ZIP+MD/gallery/manifest lists coverage and omissions;
+oldGW55archive unchanged. Not all conditional UI, roles/themes/widths/pixel or
+physical command states are accepted. No real command/trial/acceptance was made.
+
+User currently has SEMS+ only; keep cloud as the active path. The
+[optional access guide](optional-site-access-vi.md) explains LAN/Modbus/gateway/HA
+without making it a prerequisite. RSM-00 must verify the existing runtime before
+reuse/recovery, not replay reads or start a second controller. Next physical
+step requires an evidenced cloud configuration/result producer and reviewed
+shared mapping/technical operator context, then bounded trial/readback/restore;
+no cache/HTTP-success promotion, guessed receipt or unknown-outcome release.
+Conditional/nested UI, upstream sharing and DE/AI production remain open.
+
+**GW57 /27Oct — implemented, verified and loaded; actual cloud control open:**
+Shared Control group grid/right drawer/compact equipment column, scoped preview
+lock and keyboard/route fences; compact multivendor portfolio and local sharing
+user/org/VIEW/CONTROL/expiry/revoke/member audit.81 local mutator routes and
+background owners use the separate control scope; expiry/revoke/ABA fenced.
+Production GoodWe local repair validates TCP exchanges/fragments and UDP framing,
+propagates cancellation, isolates retry callbacks and admits reads only, reusing
+pinned MIT family decoders without installed-global patches.4034fullBE passed/
+11historical upstream-xfailed/18warnings2170.46s (run started before repair);
+final287affectedBE203.24s/2warnings passed/noXF;158consolidatedUI816.31s,
+41finalaffectedUI266.61s and11finalmobilefilter29.05s passed (overlapping scopes).
+Ruff91JS/diff/2registry checks and313wheel793sdist/309source/privatepath0 checked.
+OneREADONLY84003/session4746/8765/same data after verified59555gracefulstop,
+portvacant and133s gap. Actual12:25:41local collection success5/10rotation,
+0commands/durablehistory/localsharingrows,6links,DB2641920,VENDOR_ON_DEMAND.
+IAB briefly worked with actualSolarOne/SEMS then tool-disabled again; final
+Control/portfolio/sharing/nested captures remain unverified; open_in_codex queued.
+Next: actual cloud acquisition + correlated terminal result/reusable mapping,
+then bounded baseline/readback/rollback test. Local framing does not supply
+uncached logger proof. Sharing owner delegation/invitations/editgrant/upstream
+vendor ACL remain open. No permission re-ask, guessed proof or probe/write replay.
+[GW57 evidence](evidence/control-sharing-protocol-2026-10-27.md),
+[protocol repair](evidence/goodwe-protocol-repair-2026-10-27.md).
+
+**GW56 /27Oct — shared acquisition path implemented; GoodWe producer/native acceptance open:**
+Guarded task-local/per-object/process/binding acquisition, complete field
+transactions, typed source-clock versus acquisition stamps, last-dispatch
+monotonic ordering, engine/reconciliation/ownership and explicit readback audit.
+No real GoodWe producer/profile/compiler/result contract enabled; cache cannot
+become proof. Compact Journal tabs/empty/activity/verification retain unknown
+outcomes.3961BE passed before final audit edits;341affectedBE passed after them.
+75UIpassed/7test failures then21affectedUIpassed (overlap), Ruff90JS/diff/build
+310wheel781sdist/306source/86registry/private-path checks passed. OneREADONLY
+52746/session79521 after graceful25323 stop and91s+ vendor gap; actual5/10rotation,
+0commands/durablehistory,6links,sameDB2641920,VENDOR_ON_DEMAND. IAB still denied,
+so native final/nested capture and physical testing remain unverified. GW55ZIP
+stays frozen. Next: establish an actual correlated uncached GoodWe producer and
+terminal result through the shared interface; native UI/online/alarm/history
+checks when supported IAB access works. No request/probe or policy bypass.
+[GW56 evidence](evidence/configuration-acquisition-2026-10-27.md).
+
+**GW55 /26–27Oct — actual read/display slice verified; whole GoodWe open:**
+Actual15main sidebar views and mode comparison with SEMS+, device/day operation
+and MPPT, report split, OSM and changing focused monitor AC/temperature observed.
+Fixed local fallback, battery summary spacing and shared Maintenance labels/filter;
+46mountedUI/6maintenanceUI/65BE passed. Added shared map wait/slow explicit retry
+and neutral expansion helper;23map/expansionUI passed.25nativeJPEG/15main screens
+in verified28-member ZIP+MD/gallery/manifest, outsideGit/packages; not allnested.
+OneREADONLY25323/session35643/samedata, actual27Oct collector5/10success,
+0commands/durable history,6links,DB2641920,VENDOR_ON_DEMAND. Browser worked then
+again returned disabled; native final Maintenance/map recapture remains open.
+[GW55 evidence](evidence/goodwe-native-acceptance-2026-10-26.md).
+Next: complete actual nested-screen/role/theme and online/alarm/history checks
+when supported IAB access works. Physical control needs real acquired
+configuration + correlated terminal result, shared producer/compiler and one
+bounded baseline/readback/rollback test; permission persists, but the contracts
+remain incomplete. No replay4probes, guessed clocks/IDs, auth or policy bypass.
+DE/AI current partial implementations are reconciled in backlog PartIV; old
+planning language is not current implementation or mirroring permission.
+
+**GW54 /26Oct — shared realtime fixes loaded; native acceptance open:**
+The user requires actual authorized data in Codex IAB, no fixture screenshot
+substitute. Collector preference starvation/duplicate replies and mounted child
+battery updates fixed through shared interfaces.150 scoped BE/58 UI/3 overlapping
+arrival UI passed; Ruff90JS/diff/build/source305/registry86/privacy checked. One
+READONLY19158/session75804/same data after a graceful reload and87s account gap;
+actual GoodWe collection succeeded twice,5/10 each, zero durable history/commands.
+Old owned fixture8767 stopped. IAB tool still reports disabled after user
+activation/authorization and a clean reconnect; do not claim the user's visible
+browser is off or re-request login permission. Native UI and physical GoodWe
+configuration/result/compiler/readback/rollback acceptance remain unfinished.
+[GW54 receipt](evidence/collector-rotation-related-live-2026-10-26.md). Next:
+actual mounted battery/data changes in IAB when tool access works; no4probe,
+history/quota/physical/auth bypass or fixture-based acceptance.
+
+**GW53 /26Oct — verified control/UI slice; actual GoodWe control still incomplete:**
+Shared perfunction acceptance/inventorycounts and readonlysingle/bulk/API409;
+compact EMS/Journal; mobileheader; qualified battery parent/port labels, own
+readings/precision and unsqueezed cards.213controlBE/116rolloutBE/127relationshipBE/
+52indexedBE/114finalBE;36controlUI/45batteryUI/48formatUI/40precisionUI/39cardUI
+passed in overlapping scopes; final strict acceptance/control/schema/overview/detail101UI/299.10s passed, Ruff90JS/build309wheel774sdist/305source-byte/privacy checked.22fixtureimages/11states plus MD/gallery/manifest
+in separate2,459,511-byte ZIP; frozen GW52catalogue remains byte-identical.
+Native authenticated UI verified4portdetails/rawvalues/names and read-onlysend;
+final card recapture is tool-blocked again. OneREADONLY6317/session88757/8765,
+same data,0commands/durablehistory,VENDOR_ON_DEMAND; collector5of10rotation succeeds.
+Source follow-up found no newly evidenced correlated result or fresh acquisition
+contract. Actualcloud configuration/order/compiler and safe physicalreadback/
+rollback acceptance remain unfinished, not missing permission. No4probe/purge/
+quota/settingswrite replay. [GW53receipt](evidence/control-readiness-battery-context-2026-10-26.md),
+[exact public-source boundary](evidence/goodwe-result-contract-followup-2026-10-26.md).
+Next executable work must respect this boundary and existing interfaces; do not
+mark whole-vendor/pixel/hardware accepted from these UI/tests.
+
+**GW52 /26Oct — shared UI format verified slice:** all15sidebar owners and child
+tabs share neutral surface tiers, fields/headers, concise descriptions, underline
+tabs and native right disclosure chevrons. Comparison follows the latest3step
+reference; Reports/Schedules/Overview compacted, Device rows/KPI/week grid fixed.
+Full UI758pass/8fail retained with affected corrections;108pass/2transitionfail
+then38formatpass;122forms/detailpass,117shared BEpass. Follow-through reproduced
+and fixed old-catalogue selection during comparison-kind loading:30relatedUI and
+2final delayed/theme/resize/local-clock cases passed (overlap).
+Refreshed346states/874fixture images/85routes/182scrollparts cover all prior336
+states plus10, validated65,212,783-byte ZIP/gallery/MD outsideGit.16native account
+viewport PNGs separate; after native success CUA is disabled again, final native
+recapture remains open. Existing GW51 realtime, oneREADONLY63658/same data,
+zero durable history/commands, registry86 and control safeguards preserved.
+[GW52 receipt](evidence/ui-format-system-2026-10-26.md). Next exact correlated
+GoodWe result/source-fresh configuration/compound plus remaining reference/map/
+diagram usability evidence; no pixel/whole-vendor acceptance from these photos.
+
+
+**GW51 /26Oct — verified realtime slice:** shared scoped invalidations update
+mounted flow/energy/device/native displays in place; normal and expanded views
+preserve selection and focus. Open current-period charts now follow optional
+adapter/account cadence with 60-second active cache, 300-second past cache,
+coalescing, source clocks, transient/revoked/late-response and midnight handling.
+Shared command review/expiry/context and malformed-wave guards are verified.
+126 scoped BE /152 authority+privacy BE;164 consolidated UI /18 overlapping final
+chart UI passed. One replacement READONLY63658/session12838/8765/same data-dir;
+DB2641920bytes/0commands/durablehistory/VENDOR_ON_DEMAND; actual collector cycles
+succeed at bounded5/10 rotation. Native browser remains disabled; no login grant
+missing, hardware/result/source-fresh control or pixel acceptance inferred.
+Receipt: [GW51 realtime](evidence/goodwe-realtime-mounted-ui-2026-10-26.md).
+Follow-through verified: mobile target cards, WebSocket generation/cursor recovery and local fleet ready-refresh60UI; stream/policy41BE and station/system42UI. Added8fixture proofs/MD/gallery supplement; final package309wheel/763sdist/all305source-byte/86registry/privacy/Ruff90JS/diff checks passed. Next: native simultaneous source/receipt comparisons and existing result/fresh
+configuration/compound/reference gaps when their actual contracts can be read;
+never replay the four prior probes, purge/quota changes or hardware commands.
+
+**GW-50 /25/10 — active:** user requests all actual UI surfaces, not26references: sidebar/child tabs/detail/forms/dialogs/chart modes; fix executable findings, capture one image per distinct UI and ship a ZIP with per-screen Markdown critique, manifest and honest data/acceptance boundaries. PriorGW49 receipts preserved below. Recover current browser/session, enumerate source/runtime, then code/QA/capture/package. No hardware/history/probe replay.
+
+**GW50 review deliverable verified:**336 UI states/850JPEGs,178dialog scroll
+parts,15sidebar+common,85routes; offline gallery/critique/index/manifest in a
+61,453,449-byte validated ZIP outsideGit. All captures are isolated fixtures,
+zero native customer photos,14automation failures reconciled,0JSerrors. Fixed
+type captions/chart reason/API-key receipt close-race; after the first archive,
+continued shared schema/preview captions with authoritative exact-key units.
+31relatedUI,10formsUI,75schema/controlUI and2finalunitUI passed as overlapping
+scopes; lint89JS/build308wheel753sdist/304all-source-byte/privacy passed. One
+READONLY31192/8765/current static source,0commands/durablehistory. Native browser
+policy and actual result/freshConfiguration/compound/history/pixel acceptance
+remain open; no hardware/probe/retention/credential change. Full receipt:
+[GW50 UI catalogue](evidence/ui-review-catalog-2026-10-25.md).
+
+Earlier intermediate checkpoint (superseded):310states/ZIP pending and API-key
+receipt1failed1passed; race subsequently fixed, archive completed and preview
+work resumed. Preserve these failed/intermediate receipts as described above.
+
+**GW-49 /25/10 — sustained execution:** exact V3 TOU-switch candidate and sender,
+explicit/new/nested command inputs, reported-only status clock/gaps, DONGLE atomic
+subordinate discovery, own battery comparison/export/expiry and family-aware
+shortcuts. Shared inventory/diagram/overview battery displays; compact two-main-
+actions + chooser for inventory; explicit model inspection context and obsolete
+configuration-download fencing. AGENTS records the user's non-stop rule; each
+passing milestone was followed by the next actionable issue, not another prompt.
+FullBE3887/735.41s and later affected85BE/38.20s passed; fullUI654pass/11fail is
+retained with57affected/71.15s corrections. Subsequent123sharedUI/254.60s passed;
+inventory37UI/70.27s,89JS/86registry/build308wheel+742sdist/291source-byte/privacy
+passed; actual failures/corrections and runtime receipts are recorded in
+[evidence](evidence/goodwe-tou-control-forms-status-2026-10-25.md). Native account
+QA remains unavailable because local browser use is disabled; login authority is
+not missing. Recovered absent16660 to one READONLY31192/session13373/same data-dir,
+HTTP200; DB2641920bytes/0commands/samples/durablevendorhistory,VENDOR_ON_DEMAND.
+Next actual correlated cloud result/source-fresh configuration + compound control
+contracts, native DONGLE validation, historical comparison and remaining reference
+gaps. No vendor-wide/pixel/hardware acceptance, command/probe/history replay or
+retention/credential/role/deploy change.
+
+**GW-48 /25/10 — verified coherent slice:** optional shared configured-mode/TOU
+read/display, scoped reported-equipment forest and comparison CSV/Excel export.
+Latest text-heavy-card feedback is addressed with shared type illustrations,
+single-line names/full inspector, secondary SN/port chips, right chevrons and
+responsive sibling columns. Closed source details and theme contrast repaired.
+404scopedBE/76.47s plus261guardBE/19.37s (separate/overlapping); final100UI/165.26s
+after visual fixes passed. Failed/intermediate receipts retained in
+[evidence](evidence/goodwe-mode-hierarchy-exports-2026-10-25.md).
+Ruff89JS/84registry/inventory/diff/wheel307/sdist733/290source-byte/privacy checks
+passed. One READONLY92600/session86825/8765/same data-dir; HTTP200/current static
+bytes verified. DB2641920bytes,0commands/samples/durablevendorhistory,
+VENDOR_ON_DEMAND. New live account workflows remain unverified because local
+browser use is disabled in Work settings, not missing login authority. Next RSM00
+then actual correlated application result/source-fresh configuration and compound
+control mapping, G04/logger, historical comparison and remaining reference gaps.
+No full-vendor/control/pixel acceptance or blind command/probe/history replay.
+
+**GW-47 /25/10 — verified coherent slice:** optional shared operating-mode reader/
+report and explicit main/detail read strip, unknown/expiry without default mode,
+source-clock/readback promotion or persistence. Native Advanced Config grouped
+tasks/closed engineering details preserve exact command gate/form. Final244BE/
+26.72s;36UI/59.24s before visual changes,35pass/1contrastfail after selected-theme
+repair, then4affectedUI/7.08s passed. Scoped/overlapping, no full-suite claim.
+Ruff88JS/83registry/inventory/diff and wheel304/sdist723/287source-byte/privacy
+checks passed. Two actual explicit mode reads with actual expiry/recovery and
+native AdvancedConfig/PinBMS selection checked; no parameter/cache probe/setter.
+OneREADONLY83142/session16430/8765/samedata after verified77886 termination/vacant
+port. DB2641920bytes, commands/samples/durablehistory/modeobservation0,
+VENDOR_ON_DEMAND. [Receipt](evidence/goodwe-operating-mode-tasks-2026-10-25.md).
+Next RSM00 then exact configured-mode/battery remote-target contract, actual
+correlated result/fresh configuration, G04/logger and remaining reference gaps.
+No blind probe/write/history replay or repeated permission request.
+
+**GW-46 /25/10 — verified coherent slice:** optional vendor-neutral parent/port DTO,
+atomic qualified nested discovery, own battery SOC/reported kW/independent expiry,
+direct bank-port disclosure and shared child workspace from dialog/Journal.
+Known native battery labels localized; global light/dark contrast fixed. Final216BE/
+42.47s,40relatedUI/88.00s, then16affectedUI/49.92s and9nativeUI/15.72s passed;
+scoped/overlapping, no full-suite claim. Ruff87JS/82registry/inventory/diff and
+wheel301/sdist716/284current-source-byte/privacy checks passed.
+Actual two-inverter own-bank/two-port trees, child navigation and Journal alias/VI
+labels checked. OneREADONLY77886/session9740/8765/samedata after recovery found
+no old listener; authenticated normal session reused. DB2641920bytes,10devices/
+6structuralrelations, commands/samples/durablevendorhistory0,VENDOR_ON_DEMAND.
+[Receipt](evidence/goodwe-related-equipment-2026-10-25.md). No manual vendor
+refresh/control probe/hardwarewrite/retention/quota change. Next RSM00 then
+actual correlated result/fresh configuration/native compound forms, G04logger/
+parallel and comparison-history/MPPT/runtime/reference gaps. Whole-vendor/control/
+pixel acceptance remains open; no per-serial logic or blind probe replay.
+
+**GW-45 /25/10 — verified coherent slice:** shared reported-tariff interface/official
+GoodWe reader, RAM-only cache of at most8 day charts/5minutes, guarded explicit fetch and two aligned
+tariff/SOC + power/phase panels implemented. 279relatedBE/24.93s and
+51source/provenance/privacyBE/20.92s passed; final59relatedUI/80.79s passed after
+expanded geometry and compact overview/status/connection fixes. Two explicit actual VND/kWh
+reads, receipt expiry and same-time cursor checked. One READONLY58648/session86978/8765/same
+data-dir; commands/samples/durable vendor history0, DB2621440bytes,
+VENDOR_ON_DEMAND. [Receipt](evidence/goodwe-tariff-panels-2026-10-25.md).
+Ruff/86JS/81registry/inventory/wheel+sdist/privacy/sourcebytes/diff passed.
+No new control probe/write/retention/quota. Next RSM00 then qualified battery/result/fresh-configuration and
+comparison-history/compound-form/reference gaps. GW44 remains the prior baseline.
+
+**GW-44 /25/10 — shared comparison và native/reference audit đã kiểm chứng:**
+plant/device builder → grouped metric basket → matrix, common chart/detail shortcuts,
+exact target/scope/unit/time/expiry and revision/ABA fences, human alias/type grouping
+and natural ordering/search. Main kiểm6root/3Analysis surfaces và77knownoriginals;
+99sidecarclaim còn provisional. Final249BE/42,92s và30affectedUI/55,56s đạt; earlier50UI
+rộng hơn,9/6post overlap không cộng/fullsuite. Ruff85JS/registry80/build/privacy/sourcebytes
+vàinventory/diff đạt. Actual2-inverter result có model/rated/signedAC/zeroenergy;
+manualread deferredbudget/busy, collector warmRAM bình thường. MộtREADONLY34935/session3410,
+VENDOR_ON_DEMAND,commands/samples/durablehistory0,DB2621440bytes; no tests/agents running.
+[Receipt/function gaps](evidence/sems-function-comparison-2026-10-25.md). Next RSM00
+rồi actual command-result/fresh configuration qua interface chung, khôngreplay4probe
+slots/purge/quota. G01tariffpanels/G03batteryrelations/nativeforms/historicalcursor
+vàwhole-reference/hardware acceptance vẫn mở; không phải thiếu quyền user.
+
+**GW-43 /24/10 — software/UI slice đã kiểm chứng:** shared task card,
+physical kW dial/original type SVG, compact header/right metadata và explicit
+alarm right drawer; BE physical-state/date/search/CSV +duplicate-function guard.
+Full3556BEpass/2newfixturefail; final214affectedBE/56,62s đạt. Full504UI đúngunion
+hai nhóm252:501pass/3fail; final62affectedUI/97,19s đạt đủ3failednodes sau narrow
+CSScontrast/obsolete-selector fixes. Không relabel fullrun thành all-green hoặc
+cộng47/19UI trước. Ruff/84JS/registry79/diff/inventory/finalbuild/privacy đạt.
+MộtvanillaREADONLY9022/session49757 đã nạpBE43,HTTP200, không test/agent đang chạy.
+Native15sidebar load và metadata/dial/Month persistence/lockedcontrol đãkiểm.
+Khôngphysicalcommand/newvendorgetter/retention/quota/credentials/release.
+[Receipt](evidence/goodwe-detail-alarm-hierarchy-2026-10-24.md). Next actual GoodWe
+result/fresh acquisition/shared interface và remaining reference/device evidence;
+whole-vendor/pixel/hardware acceptance vẫn mở, không phải thiếu user permission.
+
+**GW-42 /24/10 — phần mềm và UI đang chốt kiểm chứng:** shared synchronous
+protocol receipts, late typed/semantic reconciliation, UDP API/startup/poller
+defaults và reported native names đã ghép. Full3494BE/620,94s đạt; sau bổ sung
+projection tên vào fleet chung, final186BE/29,56s đạt. Initial70UI và final100UI
+đạt; final17UI/31,73s kiểm prior-info display,13UI/21,51s kiểm compact groups và
+mobile Help, final23UI/36,41s metadata/control copy và12UI/24,70s contrast/config
+đạt (overlap, không cộng). Ruff/81JS/registry/diff/inventory/wheel+sdist/privacy đạt.
+Theo phản hồi user, bỏ essay/counters khỏi main view: compact settings toolbar,
+metadata facts, closed Technical details/shared Help policy,4function cards và
+một equipment-record action. Không reset tab user hoặc gọi lại hãng để lấp UI;
+model/tên hợp lệ đã có hiển thị ngay. Không nhận pixel parity/toàn hãng.
+Actual requested getter vẫn trả0 ở hai nhóm, chưa có acquisition/result proof;
+không physical write/mapping/permission promotion. Một vanillaREADONLY88285,
+probe đã gỡ; recovery ở backlog. [Receipt](evidence/goodwe-control-integration-2026-10-24.md).
+
+**GW-41 / 24/10 — software batch đã kiểm chứng:** actualP0214 = Missing Parameter, không
+phải bằng chứng thiếu quyền. Builder thiếu timespan; đã dùng metadata hãng có
+scope và read/permit guards, live hai inverter trả15/129 và15/163. Diagnostics
+shared, human labels và nguyên bản gập; mounted topology/map refresh giữ filter/
+selection/camera và energy reference polish đã ghép. Scoped162BE/final263BE và
+35UI đạt; full3336BE/567,24s sau timespan đã đạt, final263BE kiểm scope P0214
+cuối. Final full471UI/981,67s đạt, durable JUnit work/qa-gw41-ui-final.xml;
+27163 bị tools/client update ngắt vẫn unknown, không nhận pass.
+Ruff/80JS/final wheel+sdist và package privacy audit đạt; inventory tái đo.
+MộtREADONLY58840; native cả hai reported model giữ sau reload, OSM tiles và
+topology focused-update và15sidebar rendering đã xem; không phải mọi nested
+workflow. Không nhận software checks hoặc model là whole acceptance.
+Không per-serial/hardware/retention change; source-time/result/control và
+whole-reference acceptance vẫn mở. [Evidence](evidence/goodwe-failure-diagnostics-2026-10-24.md).
+
+**GW-40 / 23–24/10 — batch BE/FE đã kiểm chứng, hãng chưa nghiệm thu:** optional shared vendor-control-
+history DTO/adapter/API và một disclosure ở Journal đã nối; không order matching,
+auto-poll hoặc giữ payload. Public caller/filter/table contract mới đã pin.
+Actual history read bị GoodWe từ chối, không suy lý do chi tiết hoặc retry tiếp.
+Topology dùng catalogue chung và exact IDs; source-derived power/SOC/map expiry
+và OSM help đã sửa. Scoped467BE/77,98s, full405UI/728,86s trước polish và
+post-polish affected62UI/101,47s đạt; các lượt overlap, không cộng. Không nhận
+full405 là post-polish hoặc467 là fullBE. Ruff/80JS/registry/diff/wheel+sdist
+và tái đo inventory đã xong. Một READ ONLY24917/session33033, HTTP200.
+[Evidence](evidence/goodwe-operation-history-2026-10-23.md). Giữ vendor-on-demand,
+read-only, source-time/result/control và whole-reference acceptance vẫn mở.
+
+**GW-39 / 23/10 — batch BE/FE đã kiểm chứng, hãng chưa nghiệm thu:** user yêu cầu xử lý xuyên suốt, không đóng
+sau mỗi sửa nhỏ. Tiếp contract control/result/readback; hai sidecar phạm vi tách
+biệt sửa topbar responsive và journal search/notes. Main nối xuất báo cáo dữ liệu
+hãng qua pipeline report hiện hữu, không giả số đo canonical khi local history
+đã tắt. Live requested battery read trả2/2 nhóm nhưng SOC0 ngoài khoảng[1,100]
+và chưa có source-clock proof; không dùng để mở ghi. Full3161BE đạt; initial UI
+360pass/13fail đã sửa qua focused regressions; final full376UI/632,63s đạt. Live15 sidebar
+và3 định dạng vendor export đã kiểm; không lưu lịch sử nền hoặc báo cáo bền.
+DATA-37 policy giữ nguyên. [Evidence](evidence/goodwe-continuation-2026-10-23.md),
+checkpoint/runtime ở vendor backlog; chưa full GoodWe/hardware/visual acceptance.
+
+**CTL-38 / 23/10:** [Dispatch boundary](evidence/dispatch-boundary-2026-10-23.md).
+Sharedengine/GoodWetransport phân biệt chưaqua ranhgiớigửi và cókhảnăngđãgửi,
+khôngquarantine nhầm pre-dispatch auth/budget/lockfailure; legacy/network/partial
+writevẫngiữunknown. Journalcancelled/copy/filterquaownerhiệncó, khôngthêmUIroute.
+Full3090BE/876,76s và final17UI/52,98s (gồm global-scope/Clear) đạt.
+Nhật ký dùng equipmentCatalog chung cho selector/table/drawer, URI-encode exact ID,
+không merge serial/virtual aliases; Clear không mở rộng global plant scope.
+Ruff/JS/registry/diff/build đạt. Runtime/checkpoint ở vendor backlog.
+Currentofficialassetsđãđốichiếu; chưaresult/freshdeviceclock/commissioned
+map, khôngphysicalwritehoặcmởquyền. DATA-37vendor-on-demandgiữnguyên.
+
+**DATA-37 / 23/10:** [Vendor-on-demand](evidence/vendor-on-demand-2026-10-23.md).
+User đã chọn xử lý theo dữ liệu hãng, không tăng quota. Shared Store policy/cache
+16 MiB/256 entries/600s, không append lịch sử/payload nền; explicit vendor-day
+read giữ VENDOR_REPORTED. Offline cleanup đã xóa đúng collected scope, giữ
+auth/config/commandaudit và thu nhỏ DB+WAL+SHM529741608→3334144bytes. Integrity/FK/
+preservation đạt; finalruntimePID876READONLY đọc vendor mới, lịch sử/samples/durable
+snapshot vẫn0 sau current và một ngày21/10. Final3072BE/38UI, lint/JS/build đạt;
+temporaryreport/expirycopyvàpolicyUIđãkiểm. Không replaypurge. Phân tích cần
+localhistory không được dựng dữ liệu thay thế. GoodWe
+control/result/fresh-readback chưa nghiệm thu, các receiptsGW-36 phía dưới là
+mốc trước khi DATA-37 thay policy.
+
+**GW-36 / 23/10:** [Explicit historical reads](evidence/station-history-fetch-2026-10-23.md).
+Bổ sung optional station-history reader qua
+DTO chung và explicit one-completed-day fetch trong owner biểu đồ hiện có.
+Giữ report mới nhất, source timestamps, quota và READ ONLY; không auto backfill,
+không nâng dữ liệu lịch sử thành control proof. Full3038 BE/461,62s và64 unique
+scoped UI đạt, Ruff/JS/build/registry/diff đạt. Live một ngày22/10 đã đọc nhưng
+ArchiveBackpressure không cho lưu; UI ghi chưa lưu, Latest23/10 không bị thay.
+Sửa giữ disclosure/date/focus qua remount và tên/thứ tự overview qua catalogue
+chung. Storage guard đã xác định là logical512MiB đầy, không còn payload lớn chờ
+nén. User không chọn tăng768MiB, đang làm rõ vendor-on-demand thay lưu nền;
+chưa purge hoặc đổi recordingpolicy. Next giải thích phương án đọc hãng/RAMcache
+cóTTL, giữauth/config/audit nhỏ; chỉ triển khai purge khi scope đã được xác nhận;
+GoodWe command/result/fresh readback vẫn mở. Checkpoint/runtime ở vendor backlog.
+
+**GW-35 / REUSE-23 — 23/10:** [Actual adoption](evidence/before-project-adoption-2026-10-23.md).
+Rà đủ30 dự án, hai assessment ghi file/hash/transport và giới hạn; đã fork
+Predbat ControlLedger thực sự vào shared engine và adapt EMHASS first-slot
+feedback vào forecast/EMS. Decoder GoodWe0.4.10 thật được kiểm bằng frame cô lập.
+Sửa metadata rediscovery, tên/diagnostics, chart caches và donut rounding/layout.
+Final2882 full BE và125 unique scoped UI đạt; Ruff/JS/build/registry/diff đạt.
+Live model một inverter giữ qua restart+collection, inventory/detail đã kiểm;
+checkbox feedback vẫn tắt. Runtime/checkpoint duy nhất ở vendor backlog.
+Next actual GoodWe result/fresh-readback/history/mappings; rồi EMHASS numerical
+backend, OpenEMS constraint/allocation và driver forks theo assessment. Không
+coi hai kernel đã nhập là mọi runtime được tích hợp hoặc hardware acceptance.
+
+**CTL-34 / 19/10:** [Configuration read contract](evidence/configuration-read-contract-2026-10-19.md).
+Shared engine không retry TypeError bằng cached/default read; chọn call signature
+trước I/O, giữ legacy adapter. Reconciliation yêu cầu dynamic read qua cùng helper.
+292 scoped BE đạt; full2780 BE/356,14s và26 UI/42,42s đã thu hồi receipt,
+không phải số kiểm thử mới của23/10; chưa nghiệm thu hardware.
+Runtime/checkpoint hiện tại ở vendor backlog; không replay lệnh hoặc quota.
+
+**CTL-33 / 19/10:** [Reported identity](evidence/reported-device-identity-2026-10-19.md).
+Đã đọc model/versions thật ở hai inverter, sửa giữ kết quả qua shared controller
+và hiển thị gọn trong Control/Device detail. Cache pin context/revisions, không
+promote accepted identity hoặc quyền điều khiển; reload không thêm vendor read.
+194 affected BE + 153 adjacent/final BE có overlap đạt; final metadata38 và
+UI24 đạt. Danh mục/search/table/cards dùng model báo cáo với nhãn riêng khi
+accepted model thiếu; live inventory chưa kiểm vì browser bị tắt. Build/runtime
+receipt ở checkpoint vendor backlog; không nghiệm thu GoodWe control.
+
+**CTL-32 / 19/10:** [Bounded feedback wait](evidence/control-feedback-wait-2026-10-19.md).
+Shared engine đọc tối đa bốn lần sau result, giữ freshness/guard/timeout và không
+resend; pattern Predbat được áp dụng độc lập, không copy runtime/optimistic proof.
+Final **2744 full BE/370,49s và 27 scoped UI/45,47s đạt**; build/lint/JS/diff
+và registry sync đạt. CSS chung sửa skip-link, giữ keyboard access; screenshot
+fixture đã xem. Một READ ONLY listener78830/session79895 đã nạp, HTTP200/static
+mới đã kiểm. GoodWe result/configuration/maps còn thiếu; không hardware acceptance.
+
+**CTL-31 / 19/10:** [Numeric compiler và reuse](evidence/goodwe-numeric-compiler-2026-10-19.md).
+Shared definition/compiled-address digest, exact active acceptance trước compile,
+tách immediate-charge SOC/power-percent, không code theo serial. 327 core BE và
+201 adjacent BE có overlap, 24 UI đạt; shipping map rỗng, cloud result/readback
+chưa đủ proof. User yêu cầu reuse toàn before_project và xác nhận đã mua quyền
+Predbat: AGENTS/audit ghi override exclusion cũ; GoodWe vẫn trước. Next cloud
+proof và đánh giá local driver/HA bridge đúng transport, không fake ACK/freshness.
+
+**CTL-30 / 19/10:** [Bounded SEMS+ dispatch](evidence/goodwe-dispatch-2026-10-19.md).
+Đã có sender một request, strict shape/scope, guard qua auth/lock/budget, không
+retry/ID giả; thiếu receipt giữ TIMEOUT/quarantine qua engine. 418 affected
+BE/22 UI đạt, lint/JS/build đạt. Plugin `partial`, UI gọn vẫn khóa preview;
+production compiler/configuration/order chưa hoàn tất. Tự đăng nhập thành công,
+browser lại bị tắt trước live QA cuối. Tiếp proof result/fresh-readback/mapping;
+quyền user đã có, không gửi thử mù hoặc coi transport này là nghiệm thu.
+
+**CTL-29 / 19/10:** [Shared control definitions](evidence/reusable-control-contracts-2026-10-19.md).
+Tách định nghĩa dùng chung khỏi acceptance/binding; lookup theo chỉ mục, digest
+pinning, revoke riêng binding hoặc toàn bộ definition, atomic plugin/legacy
+compatibility. 246 affected BE/13 UI đạt, Ruff/build đạt. Fixture 10.000 binding
+không quét toàn fleet, không phải nghiệm thu tải thực. Không thêm UI hoặc mở
+physical writes. Tiếp GoodWe cloud compiler/send/result/fresh-readback có proof;
+runtime/checkpoint ở vendor backlog, không code riêng theo serial.
+
+**CTL-28 / 18/10:** before_project đã đọc được. Sửa shared GoodWe local reader,
+ghim dependency 0.4.10, bỏ UDP fallback báo online giả và gói lệnh sai thanh ghi;
+không mở writes. 440 affected BE/27 UI đạt, Ruff/JS đạt; evidence CTL-28 và
+checkpoint vendor backlog giữ runtime/build cuối. Tiếp shared native cloud
+contract/send/result/fresh-readback và tách contract tái sử dụng khỏi acceptance;
+không cần xin lại quyền Downloads/login hoặc viết riêng từng serial.
+
+**CTL-27 / 18/10:** [Control UX và audit triển khai](evidence/control-task-ui-2026-10-18.md).
+Một picker chức năng + form preview chung; diagnostics gập mặc định, metadata
+implementation không cấp quyền điều khiển. GoodWe compile/send/order/readback
+chưa triển khai, không đổ lỗi thiếu quyền user. 279 affected BE/26 UI đạt; final
+contrast/runtime receipt tại vendor backlog. before_project đã đọc được sau
+user cấp quyền; [CTL-28](evidence/goodwe-legacy-reuse-2026-10-18.md) đối chiếu
+source, loại gói lệnh sai và sửa reuse driver local dùng chung. Không tạo code
+riêng từng serial, không đánh đồng local read với hoàn tất control SEMS+.
+
+
+**GW-CTL-24 / 18/10:** [Declared ranges](evidence/settings-declared-ranges-2026-10-18.md)
+qua shared DTO/API/UI; adapter phân tích khoảng hữu hạn, không scale/clamp phản hồi.
+UI cảnh báo ngoài khoảng và reflow mobile. 256 affected BE/11 final UI đạt,
+Ruff/JS/build đạt. Live biến tần 1 cache/requested mỗi scope 2/2 nhóm, khoảng
+và cảnh báo đúng; chưa chứng minh freshness hoặc control. Browser hoạt động lại,
+phiên đăng nhập có sẵn. Runtime/checkpoint hiện tại ở vendor backlog; next metadata
+biến tần 2 và typed applicability/fresh command proof. Không physical write.
+
+**EMS-23 / 18/10:** [Input gates và live read](evidence/ems-input-gates-2026-10-18.md).
+SOC chỉ lấy từ latest có binding được phép, không receipt/history fallback;
+measurement boundary rõ, lịch sử thiếu giờ không thành zero, phân bổ giới hạn
+theo năng lượng/thời lượng. Shared EMS/schedule UI sửa zero-profit/undefined W
+và thông báo thiếu dữ liệu. Tên/thứ tự forecast/balance dùng equipmentCatalog,
+không vendor giả/code dự báo thô; kết quả cũ được xóa khi đổi thiết bị.
+Full 2441 BE/366,58s và 19 scoped UI/35,60s đạt, Ruff/JS/build đạt.
+GoodWe đã live đọc catalogue 6/6 và 7/7, requested battery 2/2 mỗi inverter;
+chưa fresh device proof/control. Browser hoạt động ở live-read trước nhưng lại
+bị Work settings chặn khi reload cuối; nhãn mới chỉ kiểm fixture. Quyền login/control đã có.
+Checkpoint duy nhất và listener hiện tại ở vendor backlog; không replay lệnh/quota.
+
+**GW-CTL-22:** [Requested parameter reads](evidence/requested-settings-read-2026-10-16.md)
+qua optional shared interface/API/UI, không fallback cache hoặc nhận echo thành
+readback. Sửa các false-positive trong shared verifier. Full BE 2398/330,81s và
+16 scoped UI đạt; lint/78 JS/build đạt. Browser tool vẫn tắt, đã hỏi bật lại công cụ (không hỏi lại
+quyền login/control). READ ONLY session99443/PID58105; next live requested read,
+typed fresh configuration và command/result transport, không replay lệnh/quota.
+
+**GW-CTL-21:** [Catalogue biến tần](evidence/inverter-settings-catalogue-2026-10-16.md)
+đã triển khai qua shared DTO/API/UI, final 159 BE/16 UI đạt, Ruff/78 JS/build đạt.
+Tự đăng nhập thành công; CTL-20 cả hai inverter đọc 2/2 nhóm pin. Live catalogue
+chưa xác minh: discovery chưa nạp sau restart, rồi browser tool bị tắt trong Work
+settings. READ ONLY session62148/PID56536, kiểm lại trước dùng. Tiếp live catalogue
+và typed settings/transport/order/fresh readback, không replay quota/lệnh.
+User tái xác nhận quyền thử đổi thông số an toàn; không xin lại hoặc mô tả thiếu
+transport/readback thành thiếu quyền. Chưa có physical write/nghiệm thu GoodWe.
+
+**GW-CTL-20 (16/10):** [Partial settings inspection](evidence/settings-partial-read-2026-10-16.md).
+Shared DTO/API/UI giữ nhóm đọc thành công, giải thích từng nhóm chưa đọc, dừng khi
+rate limit/backoff; integrity/auth/unknown vẫn fail closed. 138 BE/16 UI đạt,
+Ruff/77 JS/build đạt. Live verification còn chờ phiên đăng nhập mới sau tab/process
+interruption; một READ ONLY listener PID51804/session33024. Không replay quota/lệnh.
+Full inverter catalogue/order/fresh readback chưa hoàn tất; endpoint research đã
+ghi lại để tiếp tục, không suy battery settings thành toàn bộ cấu hình biến tần.
+
+**GW-DATA-19 (16/10):** [Source-clock assessment](evidence/vendor-clock-status-2026-10-16.md).
+Đã sửa future-source tự hợp lệ khi wall clock chạy tới; repeated source không gia
+hạn deadline. Shared source/network UI tách giờ hãng/giờ nhận, badge tự hết hạn.
+Final 70 BE/17 UI đạt, một live station observation đã kiểm; chưa xác minh clock
+từng inverter hoặc three-cycle parity. Tiếp full settings/fresh readback và
+technical-channel presentation; không replay quota. Runtime PID40580/session15144
+READ ONLY, phải kiểm lại trước dùng.
+
+**ARC-18 (16/10):** [Approved archive recovery](evidence/archive-capacity-2026-10-16.md).
+User duyệt 512 MiB; đã áp dụng một lần qua admin UI, shared persisted policy có
+RBAC/CSRF/revision/audit/disk guards. Live ghi tiếp; fingerprint toàn bộ dữ liệu
+cũ không đổi, gap cũ còn nguyên. 95 scoped BE/15 UI final đạt, lint/JS/build đạt.
+Selector kho phân tích dùng chung tên/thứ tự thiết bị. Không replay quota mutation;
+tiếp source-clock/settings/fresh readback và ma trận GoodWe còn mở. Runtime cuối
+PID38579/session16810 READ ONLY; kiểm lại process/session trước tiếp tục.
+
+**GW-CTL-17 (16/10):** Phiên đăng nhập đã xác minh; lỗi cache companion và
+per-address value arrays đã sửa theo official client, không merge/fallback sai
+serial. 129 BE/11 UI final đạt; cả hai biến tần đọc được hai nhóm pin lưu đệm. Không phải
+fresh readback hoặc hardware acceptance. UI nhóm thông số chưa ánh xạ thành một
+dòng đếm thay vì lặp nhiều hàng. Kho lịch sử đã chạm byte budget 256 MiB; chưa
+xóa dữ liệu hoặc tự tăng quota. Chi tiết/tiếp tục ở checkpoint vendor backlog.
+
+**GW-UI-16 / GW-CTL-16 (16/10):** [Device naming/order](evidence/equipment-labels-2026-10-16.md).
+Ưu tiên mới của user đã có shared presentation catalog cho rollout/inventory/control/
+schedule/EMS/realtime; tên + serial, nhóm loại trong nhà máy, search giữ chọn và ID.
+Live sáu thiết bị đã kiểm; hai lựa chọn cũ được giữ, không gửi lệnh. Fallback number
+không phải số hãng xác nhận, không suy quan hệ pin từ serial. Final combined UI 37
+đạt; dark contrast đã sửa/kiểm. Reader selector/cache đã sửa theo public-client
+receipts, expanded 108 BE/15 UI đạt; sau sửa null-field 45 BE affected đạt.
+Live cache shape còn đối chiếu; phiên cuối hết hạn, reload xác nhận login trống.
+Listener cuối PID27705/session36145 READ ONLY. Control chưa
+nghiệm thu, compile/send/order/fresh readback vẫn chưa triển khai.
+
+**GW-CTL-15.2 (15/10):** [Settings inspection](evidence/goodwe-settings-inspection-2026-10-15.md).
+Shared read-only inspection contract/API/UI implemented, separate from engine
+readback; dynamic menu IDs and numeric cache only. 81 BE/11 UI passed before
+final hover regression. Live route returned no usable battery catalogue;
+session is authenticated. Next resolve live battery selector/menu applicability
+and fresh result/readback contract. User authority exists; no physical command,
+blanket write flag or claimed commissioning. Source-clock/chart issues stay open.
+
+**GW-UI-06 / GW-CTL-15 (15/10):** [History recovery và control gap](evidence/station-history-recovery-2026-10-15.md).
+Đã sửa stale archive chart, retry/recovery, shared toolbar và nhãn control-only;
+corrected 28 UI/52 BE đạt. User cho phép kiểm thử điều khiển GoodWe, giao agent
+chọn giới hạn an toàn. Phần cloud control/config/readback thực sự chưa triển khai;
+không mô tả thành chỉ thiếu quyền/profile. Next xác minh contract và bounded test
+plan qua engine chung; chưa có physical write, không mở flag hàng loạt.
+
+**GW-UI-05 (15/10):** [Shared expansion](evidence/in-app-expansion-2026-10-15.md)
+đã thay native fullscreen bằng in-app layer, giữ mounted refresh/focus, sticky
+close, viewport coverage và diagram label/circle sizing. Corrected 28 UI, final
+flow 16 UI và 3 BE đạt (selection không cộng trùng). Live qua receipts đã kiểm;
+tiếp station chart grouping, source-clock/field contract; whole GoodWe vẫn mở.
+
+**Ưu tiên user GW-UI-04 đã chốt (15/10):** [History toolbar](evidence/energy-history-toolbar-2026-10-15.md)
+sửa mất chữ selected tab, căn controls, responsive và màu trường theo theme.
+32 UI đạt, final toolbar 4 đạt (không cộng trùng); live đúng kỳ tuần đã kiểm.
+Tiếp GW-A14-08 native fullscreen tự thoát vừa tái hiện; chưa sửa/đóng lỗi.
+
+**Checkpoint mới — GW-UI-02 (15/10):** [implementation và QA](evidence/goodwe-monitoring-hierarchy-2026-10-15.md)
+đã sửa availability sau AC/PV fallback, hierarchy chart/disclosure, shared theme
+colors, rounded axes, dialog header và report-date calendar coverage. 97 BE + 3
+flow tests đạt; final affected UI 38 đạt, energy coverage rerun 11 đạt; không cộng
+trùng các selection. Live hierarchy/chart/coverage đã kiểm, chưa đạt whole-GoodWe
+hoặc pixel acceptance. Tiếp exact source-time/mapping và station chart grouping;
+không mở gate điều khiển. Checkpoint duy nhất nằm trong vendor backlog.
+
+Audit trước — GOODWE-ACCEPTANCE-01: [audit 14/10](evidence/goodwe-acceptance-audit-2026-10-14.md)
+kết luận **chưa nghiệm thu toàn bộ GoodWe/UI**. 363 scoped BE và 59 UI đạt sau sửa
+assertion privacy cũ; không đổi production behavior. Live operation/MPPT tải được,
+nhưng source-clock, inverter mapping và UI hierarchy/chart parity còn mở.
+Tiếp GW-A14-01/02 và GW-A14-03…06; tái hiện riêng fullscreen GW-A14-08. Các đoạn
+SESSION-07 bên dưới là lịch sử, không thay checkpoint duy nhất trong vendor backlog.
+
+SESSION-07: [Sự cố/Bảo trì](evidence/incident-maintenance-workflows-2026-10-14.md)
+đã sửa filter/export/privacy, create-refresh, enable/pause có revision và firmware
+staging không dispatch; 86 scoped BE/21 UI đạt. Tiếp policies/playbooks và management
+edit/serializer, notification semantics. Phiên thật hết hạn; không coi fixture là
+live acceptance, không dò credentials hoặc tự mở cổng ghi.
+
+**Cập nhật 14/10/2026:** xem [biểu đồ thiết bị GoodWe](evidence/goodwe-device-chart-2026-10-13.md)
+và [lựa chọn Google/OSM](evidence/map-provider-choice-2026-10-14.md). Yêu cầu mới cho phép cập nhật backlog: bước đang mở **SIDEBAR-AUDIT-14**, rà 15 sidebar/tab con, quyền và dữ liệu nhạy cảm, mã kỹ thuật, bố cục. Hai agent đã dừng; main tiếp quản. Không dùng checkpoint lịch sử bên dưới thay kết quả mới.
+Biểu đồ operation/MPPT đã có dữ liệu thật; chưa nghiệm thu toàn bộ GoodWe.
+Lượt [audit sidebar](evidence/sidebar-acceptance-audit-2026-10-14.md) đã chốt SA14-01…08:
+103 scoped BE và 41 UI đạt; 15 UI affected chạy lại sau polish cuối đạt (không cộng trùng),
+Ruff/74 JS/diff/build đạt. Ma trận 15 sidebar giữ rõ các workflow chưa nghiệm thu.
+Tiếp SA14-09 privacy ở native/diagnostic/export với canary, rồi SA14-10 role/form/dialog
+và pixel comparison; không chạy lại navigation sweep để thay cho kiểm nghiệp vụ.
+Tiến triển SESSION-06: [privacy + workflow Nhật ký](evidence/sidebar-privacy-journal-2026-10-14.md)
+đã sửa free-text/native/legacy read boundaries, list/export filters và VERIFIED semantics;
+full 2.235 BE đạt trước patch cuối typed-configuration, có affected rerun riêng.
+Tiếp incident/maintenance form/export theo role và populated UI; không tuyên bố đóng
+mọi serializer hoặc SA14-10.
+Tiếp nối: [điện năng và trạng thái từng biến tần](evidence/goodwe-device-energy-2026-10-14.md)
+qua interface chung; 82 scoped BE, 28 UI đạt (10 UI chạy lại sau chỉnh bố cục),
+đã kiểm tra dữ liệu thật và build. Còn source-clock tức thời, lịch sử dài hạn,
+readiness lúc khởi động, các workflow GoodWe khác và nghiệm thu giao diện toàn bộ.
+
+**Checkpoint 09/10/2026 — SESSION-06:** đã tiếp tục theo lệnh mới sau commit `2e6b893`.
+Xem [checkpoint duy nhất](vendor-feature-backlog-2026-10-05.md#resume-checkpoint) và
+[verification cập nhật](evidence/energy-flow-ui-2026-10-09.md): receipt TTL cố định từ BE
+đến flow, hết hạn ẩn power/SOC và giữ history; tooltip tách vendor/receipt/deadline.
+49 scoped BE+UI đạt, full 114 UI đạt/206,33s. GoodWe source-clock/motion thật,
+LIVE-01 đối chiếu, UI pixel/style và các chart E09.5–11 vẫn mở. Next: exact time/sign
+contract/repeated source timestamp; nếu thiếu evidence tiếp E09.7 calendar từ daily rows,
+không lặp expiry fix hoặc giả GOOD/timezone. Giữ một server read-only, không
+push/deploy/physical write. E09.11 và ASSESS-EMS-01 vẫn kế hoạch, chưa triển khai.
 
 Đây là lộ trình nền R01–R12. Từ **08/10/2026**, điểm vào tiếp tục chuẩn là [checkpoint và runbook trong vendor backlog](vendor-feature-backlog-2026-10-05.md#resume-checkpoint), theo yêu cầu người dùng; tài liệu này giữ các chi tiết/gate R01–R12, không tạo hàng đợi cạnh tranh. Chỉ dẫn mới, cụ thể của người dùng được ưu tiên; ở plan mode chỉ khảo sát/lập kế hoạch, không sửa file hay commit.
 
@@ -94,7 +948,7 @@ R02/R03 quan trọng hơn mở rộng reuse. R04 có thể chạy khi một ph�
 
 ### R04 — License, revision và owner của legacy
 
-- Đối chiếu inventory cũ với thư mục hiện tại `/Users/toanlamsaoduocc/Downloads/before_project`; ghi thiếu thư mục/khác revision/hash thay vì coi mô tả từ Windows là hiện trạng.
+- Đối chiếu inventory cũ với thư mục hiện tại `~/Downloads/before_project`; ghi thiếu thư mục/khác revision/hash thay vì coi mô tả từ Windows là hiện trạng.
 - Mỗi trong 30 dự án có disposition: reuse / reference-only / defer / reject, nguồn ghim, license theo file/dependency, nghĩa vụ phân phối, owner hiện có và hợp đồng tính năng.
 - Đối chiếu nguồn unreviewed sau merge với hai registry; chỉ promote bằng chứng đã rà. Đồng bộ notices, pins, packaged data nếu có thay đổi.
 - Chọn lát cắt reuse nhỏ nhất có ích cho workflow hiện hữu, ưu tiên đọc/normalize/history/error handling. Không nhập cả cây hoặc tạo client trùng.
@@ -158,7 +1012,7 @@ R02/R03 quan trọng hơn mở rộng reuse. R04 có thể chạy khi một ph�
 
 Sau mỗi **đợt triển khai mạch lạc**, gom verification theo `AGENTS.md`, sửa lỗi và chạy lại checks bị ảnh hưởng; không chạy full suite sau từng chỉnh sửa nhỏ.
 
-Môi trường đã dùng trước đây: `/tmp/solar-fleet-audit-8ec68fd/bin/`; phải kiểm tồn tại/phiên bản trước khi dùng. Từ repository `/Users/toanlamsaoduocc/Desktop/solar-fleet-ems`, lệnh chuẩn với Python của môi trường đã xác minh:
+Môi trường đã dùng trước đây: `/tmp/solar-fleet-audit-8ec68fd/bin/`; phải kiểm tồn tại/phiên bản trước khi dùng. Từ repository `~/Desktop/solar-fleet-ems`, lệnh chuẩn với Python của môi trường đã xác minh:
 
 ```sh
 python -m ruff check .

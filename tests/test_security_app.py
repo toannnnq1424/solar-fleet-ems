@@ -144,6 +144,23 @@ def test_secrets_are_encrypted_and_redacted_nested(store):
     assert redact({"safe": 1, "authorization": "bearer SIM"}) == {"safe": 1, "authorization": "[REDACTED]"}
 
 
+def test_sidebar_audit_endpoints_redact_legacy_secrets_and_keep_roles(client, store, monkeypatch):
+    with monkeypatch.context() as old_policy:
+        old_policy.setattr('solar_fleet.security.redact', lambda value: value)
+        store.audit('security', {'event': 'sim_legacy', 'details': {'X-API-Key': 'SIM-LEGACY-SECRET'}})
+    paths = ['/api/audit/security', '/api/admin/security-log', '/api/journal/audit?category=security']
+    login(client, 'sim-admin')
+    for path in paths:
+        response = client.get(path)
+        assert response.status_code == 200, (path, response.text)
+        assert 'SIM-LEGACY-SECRET' not in response.text
+        assert '[REDACTED]' in response.text
+    assert store.verify_audit()
+    login(client, 'sim-viewer')
+    for path in paths:
+        assert client.get(path).status_code == 403, path
+
+
 def test_scrypt_and_audit_immutability(store):
     create_user(store, "sim", SIM_PASSWORD, Role.VIEWER, [])
     hashed = store.db.execute("SELECT password_hash FROM users").fetchone()[0]
@@ -169,3 +186,47 @@ def test_control_audit_is_scoped_to_site(client, store):
     login(client, "sim-viewer")
     response = client.get("/api/audit/control")
     assert "visible" in response.text and "PRIVATE-OTHER-SITE" not in response.text
+
+
+def test_offline_cli_replaces_password_and_revokes_only_target_sessions(tmp_path, monkeypatch, capsys):
+    from solar_fleet import cli
+    from solar_fleet.security import new_session, session_user
+    from solar_fleet.storage import Store
+
+    db = tmp_path / "solar.db"
+    changed = "SIMULATOR-new-password-ONLY"
+    with_store = Store(db)
+    create_user(with_store, "sim-admin", SIM_PASSWORD, Role.ADMIN, ["*"])
+    create_user(with_store, "sim-viewer", SIM_PASSWORD, Role.VIEWER, ["sim-site"])
+    admin_token, _ = new_session(with_store, "sim-admin")
+    viewer_token, _ = new_session(with_store, "sim-viewer")
+    with_store.put("integration", "synthetic", {"enabled": True})
+    previous = with_store.security_revision("user", "sim-admin")
+    with_store.close()
+
+    monkeypatch.setattr(cli, "ask_password", lambda: changed)
+    monkeypatch.setattr(cli, "master_key", lambda *a, **k: pytest.fail("Reset must not open the vault"))
+    args = cli.parser().parse_args(["--data-dir", str(tmp_path), "reset-password", "sim-admin"])
+    with cli.instance_lock(tmp_path / "controller.lock"):
+        with pytest.raises(SafetyError, match="another_controller_or_admin_process"):
+            cli.run(args)
+    cli.run(args)
+    assert changed not in capsys.readouterr().out
+
+    store = Store(db)
+    try:
+        assert session_user(store, admin_token) is None
+        assert session_user(store, viewer_token)[0].role is Role.VIEWER
+        assert store.security_revision("user", "sim-admin") > previous
+        assert store.get("integration", "synthetic") == {"enabled": True}
+        auth = TestClient(create_app(Controller(store, Vault(store, Fernet.generate_key())), poll=False),
+                          base_url=ORIGIN)
+        with auth:
+            assert auth.post("/api/login", headers={"Origin": ORIGIN},
+                json={"username": "sim-admin", "password": SIM_PASSWORD}).status_code != 200
+            assert auth.post("/api/login", headers={"Origin": ORIGIN},
+                json={"username": "sim-admin", "password": changed}).status_code == 200
+            assert auth.get("/api/me").json()["user"]["role"] == "Administrator"
+        assert store.verify_audit()
+    finally:
+        store.close()

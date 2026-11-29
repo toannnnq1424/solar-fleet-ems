@@ -85,7 +85,7 @@ export function planningEditor(ui, siteId, snapshot) {
       revision = result.revision;
       status.replaceChildren(p(l("Đã lưu cấu hình tư vấn; không gửi lệnh.", "Advisory configuration saved; no commands sent.")));
     } catch (error) {
-      conflict = error.message.includes("planning_configuration_changed_reload_required");
+      conflict = error.code === "planning_configuration_changed_reload_required";
       status.replaceChildren(p(conflict ? l("Cấu hình đã thay đổi. Tải lại trang để xem bản mới; bản nhập chưa bị xóa.",
         "Configuration changed. Reload the page to review the latest version; your inputs have been retained.") : error.message, "bad"));
     } finally { save.disabled = conflict; }

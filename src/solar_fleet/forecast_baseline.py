@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from fastapi import Depends, HTTPException
 
 from .domain import utcnow
+from .forecast_feedback import load_feedback
 
 
 class HourlyProfile:
@@ -343,7 +344,7 @@ def optimize_economic_dispatch(
 
 def install_forecast_baseline(app, controller, user):
     @app.get("/api/devices/{device_id}/forecast-baseline")
-    def forecast(device_id: str, who=Depends(user)):
+    def forecast(device_id: str, feedback: bool = False, who=Depends(user)):
         device = controller.store.get("device", device_id)
         if not device or not who.can_access(device["site_id"]):
             raise HTTPException(404, "device_not_found")
@@ -355,7 +356,8 @@ def install_forecast_baseline(app, controller, user):
             if len(selected) > 10000:
                 raise HTTPException(422, "forecast_history_limit; use a reviewed rollup before training")
             rows.extend(selected)
-        return baseline(rows, site.get("timezone", "UTC"), now)
+        result = baseline(rows, site.get("timezone", "UTC"), now)
+        return load_feedback(result, rows, controller.latest(controller.device(device_id)), device_id, now) if feedback else result
 
     @app.get("/api/sites/{site_id}/dispatch-schedule")
     def site_dispatch_schedule(site_id: str, who=Depends(user)):
@@ -371,7 +373,7 @@ def install_forecast_baseline(app, controller, user):
         device = controller.store.get("device", device_id) if device_id else None
         if not device or device.get("site_id") != site_id:
             raise HTTPException(422, "site_dispatch_device_required")
-        trained = forecast(device_id, who)
+        trained = forecast(device_id, who=who)
         profiles = [trained["metrics"][key] for key in ("pv_w", "load_w")]
         if any(len(profile["points"]) != 24 or any(p["value_w"] is None for p in profile["points"]) for profile in profiles):
             raise HTTPException(422, "complete_verified_history_forecast_required")

@@ -1,5 +1,6 @@
 import { l, t, date, number } from "./i18n.js";
 import { icon } from "./icons.js";
+import { equipmentCatalog, equipmentFamily, equipmentTypeLabel } from './equipment-labels.js';
 
 // Maintenance & Work Orders Workspace (Mockup #23)
 // 4 canonical sub-tabs: Sức khỏe (health), Phiếu công tác (jobs/work_orders), Kế hoạch định kỳ (plans), Firmware & OTA (firmware).
@@ -12,6 +13,18 @@ export function createMaintenanceWorkspace(ui) {
 
   const technical = () => ["Installer", "Senior Engineer"].includes(state.me.user.role);
   const scope = () => new URLSearchParams(state.site ? { site_id: state.site } : {});
+  const catalog = equipmentCatalog(state.fleet.devices || [], state.fleet.sites || []);
+  const equipmentById = new Map(catalog.map((entry, index) => [entry.device.id, {...entry, index}]));
+  const equipmentName = (id, siteId, fallback) => {
+    const entry = equipmentById.get(id);
+    return entry?.device.site_id === siteId ? entry.title : fallback || l('Thiết bị', 'Equipment');
+  };
+  const ordered = (rows, id = row => row.device_id) => [...rows].sort((a,b) =>
+    (equipmentById.get(id(a))?.index ?? Infinity) - (equipmentById.get(id(b))?.index ?? Infinity));
+  const equipmentChoices = rows => ordered(rows, row => row.id).map(row => {
+    const title = equipmentName(row.id, row.site_id, row.name);
+    return [row.id, title + (row.vendor_id ? ' · ' + row.vendor_id : '')];
+  });
 
   const statuses = () => [
     ["open", l("Mới tạo", "Open")],
@@ -48,6 +61,13 @@ export function createMaintenanceWorkspace(ui) {
   const outcomeLabel = (value) => outcomes().find(([key]) => key === value)?.[1] || value;
   const severityLabel = (value) => severities().find(([key]) => key === value)?.[1] || value;
   const editable = (row) => !["resolved", "closed"].includes(row.status);
+  const firmwareState = value => {
+    if (value === "AWAITING_DEVICE_CONTRACT") return l(
+      "Đã lưu bản nháp · chờ hồ sơ tích hợp thiết bị", "Draft saved · awaiting the device integration contract");
+    if (value === "QUEUED_FOR_MAINTENANCE_WINDOW") return l(
+      "Đã lưu · chưa gửi thiết bị", "Saved · not sent to device");
+    return l("Cần kiểm tra trạng thái", "Status needs review");
+  };
 
   const area = (value = "", required = true) => {
     const control = e("textarea");
@@ -86,8 +106,23 @@ export function createMaintenanceWorkspace(ui) {
     return label + (id ? ": " + (plan?.steps.find((step) => step.id === id)?.title || id) : "");
   };
 
+  // Missing observations are not a fault or a clean bill of electrical health.
+  const observationState = row => row.open_incidents > 0 || row.online === false ? 'NEEDS_ATTENTION' :
+    row.state === 'OBSERVABLE' ? 'OBSERVABLE' :
+      row.verified_channels === 0 ? 'UNASSESSED' : 'NEEDS_ATTENTION';
+  const observationLabel = row => row.open_incidents > 0 ? l('Có cảnh báo', 'Open alerts') :
+    row.online === false ? l('Kiểm tra kết nối', 'Check connection') :
+    observationState(row) === 'OBSERVABLE' ? l('Có dữ liệu quan sát', 'Observable') :
+      observationState(row) === 'UNASSESSED' ? l('Chưa đủ dữ liệu', 'Awaiting data') :
+        l('Kiểm tra dữ liệu', 'Review data');
+  const observationDetails = (label, ...children) => {
+    const details = e('details');
+    details.append(e('summary', label), ...children);
+    return details;
+  };
+
   // KPI Header Component
-  async function kpiHeader(summaryData) {
+  async function kpiHeader(summaryData, healthRows = null) {
     const dev = summaryData?.devices || { total: 0, attention: 0, fresh: 0, healthy: 0 };
     const wo = summaryData?.work_orders || { total: 0, open: 0, in_progress: 0, overdue: 0, awaiting_review: 0, resolved: 0 };
     const pl = summaryData?.plans || { total: 0, active: 0, due_soon: 0 };
@@ -95,10 +130,14 @@ export function createMaintenanceWorkspace(ui) {
 
     const grid = div("grid four maintenance-kpi-grid");
 
-    const c1 = card(l("Sức khỏe thiết bị", "Device Health"),
+    const waiting = healthRows?.filter(row => observationState(row) === 'UNASSESSED').length;
+    const attention = healthRows?.filter(row => observationState(row) === 'NEEDS_ATTENTION').length ?? dev.attention;
+    const c1 = card(l("Thiết bị", "Equipment"),
       div("row between",
         e("strong", number(dev.total, 0), "metric-value"),
-        dev.attention > 0 ? badge(`${dev.attention} ` + l("cần chú ý", "need attention"), "warn") : badge(l("Bình thường", "Normal"), "good")
+        attention > 0 ? badge(`${attention} ` + l("cần kiểm tra", "to review"), "warn") :
+          waiting > 0 ? badge(`${waiting} ` + l('chờ dữ liệu', 'awaiting data'), 'gray') :
+            badge(dev.total > 0 ? l('Xem dữ liệu', 'View observations') : l('Chưa có thiết bị', 'No equipment'), 'gray')
       ),
       p(l("Quan sát: ", "Observable: ") + `${dev.healthy}/${dev.total} · ` + l("Có dữ liệu mới: ", "Fresh: ") + `${dev.fresh}`)
     );
@@ -106,7 +145,8 @@ export function createMaintenanceWorkspace(ui) {
     const c2 = card(l("Phiếu công tác O&M", "Work Orders"),
       div("row between",
         e("strong", number(wo.total, 0), "metric-value"),
-        wo.overdue > 0 ? badge(`${wo.overdue} ` + l("quá hạn", "overdue"), "bad") : badge(l("Đúng hạn", "On track"), "good")
+        wo.overdue > 0 ? badge(`${number(wo.overdue, 0)} ` + l("quá hạn", "overdue"), "bad") :
+          wo.total > 0 ? badge(l("Đúng hạn", "On track"), "good") : badge(l("Chưa có phiếu", "No work orders"))
       ),
       p(l("Đang mở: ", "Open: ") + `${wo.open} · ` + l("Đang làm: ", "In progress: ") + `${wo.in_progress} · ` + l("Chờ duyệt: ", "Review: ") + `${wo.awaiting_review}`)
     );
@@ -138,10 +178,10 @@ export function createMaintenanceWorkspace(ui) {
       api("/maintenance/health?" + scope()),
     ]);
 
-    const rows = healthResult.items;
+    const rows = ordered(healthResult.items);
 
     const reasons = {
-      connectivity_or_data_stale: l("Mất kết nối hoặc dữ liệu cũ", "Offline or stale data"),
+      connectivity_or_data_stale: l("Cần kiểm tra kết nối / độ mới dữ liệu", "Check connectivity / data age"),
       open_incidents: l("Có cảnh báo chưa giải quyết", "Unresolved incidents"),
       no_verified_telemetry: l("Chưa có dữ liệu đã xác minh", "No verified measurements"),
     };
@@ -157,18 +197,29 @@ export function createMaintenanceWorkspace(ui) {
     const stateFilter = select([
       ["", l("Tất cả trạng thái", "All health states")],
       ["NEEDS_ATTENTION", l("Cần chú ý", "Needs attention")],
+      ["UNASSESSED", l("Chưa đủ dữ liệu", "Awaiting data")],
       ["OBSERVABLE", l("Có dữ liệu quan sát", "Observable")],
     ]);
 
-    const tableBox = div("stack");
+    const tableBox = div("stack maintenance-health-list");
+    const search = ui.input('search');
+    search.placeholder = l('Tên thiết bị hoặc nhà máy', 'Equipment or plant name');
+    const matched = e('p', '', 'small muted');
+    matched.setAttribute('role', 'status');
+    const normalize = value => value.toLocaleLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu,'').replace(/đ/g,'d');
 
     function renderTable() {
+      const needle = normalize(search.value.trim());
       const filtered = rows.filter((r) => {
-        if (typeFilter.value && r.type !== typeFilter.value) return false;
-        if (stateFilter.value && r.state !== stateFilter.value) return false;
+        if (needle && !normalize([equipmentName(r.device_id,r.site_id,r.name),siteName(r.site_id)].join(' ')).includes(needle)) return false;
+        if (typeFilter.value && (typeFilter.value === 'BATTERY'
+          ? !['battery','bank','rack','storage'].includes(equipmentFamily(r.type))
+          : equipmentFamily(r.type) !== equipmentFamily(typeFilter.value))) return false;
+        if (stateFilter.value && observationState(r) !== stateFilter.value) return false;
         return true;
       });
 
+      matched.textContent = number(filtered.length,0) + ' / ' + number(rows.length,0) + l(" thiết bị", " devices");
       tableBox.replaceChildren(
         table(
           [
@@ -183,12 +234,14 @@ export function createMaintenanceWorkspace(ui) {
             "",
           ],
           filtered.map((row) => [
-            btn(row.name, () => deviceDetail(row.device_id)),
+            btn(equipmentName(row.device_id,row.site_id,row.name), () => deviceDetail(row.device_id)),
             siteName(row.site_id),
-            badge(row.type, "gray"),
-            div("stack",
-              badge(row.state === "OBSERVABLE" ? l("Bình thường", "Observable") : l("Cần chú ý", "Needs attention"), row.state === "OBSERVABLE" ? "good" : "warn"),
-              ...row.reasons.map((reason) => e("small", reasons[reason] || reason))
+            badge(equipmentTypeLabel(row.type), "gray"),
+            div("stack maintenance-observation",
+              badge(observationLabel(row), observationState(row) === 'NEEDS_ATTENTION' ? 'warn' :
+                observationState(row) === 'OBSERVABLE' ? 'blue' : 'gray'),
+              ...(row.reasons?.length ? [observationDetails(l('Chi tiết', 'Details'),
+                ...row.reasons.map(reason => p(reasons[reason] || l('Cần xem thêm dữ liệu thiết bị', 'Review device observations'), 'muted')))] : [])
             ),
             `${row.fresh_channels} / ${row.verified_channels}`,
             `${row.open_incidents} / ${row.open_work_orders}`,
@@ -204,33 +257,31 @@ export function createMaintenanceWorkspace(ui) {
       }
     }
 
+    search.oninput = renderTable;
     typeFilter.onchange = renderTable;
     stateFilter.onchange = renderTable;
     renderTable();
 
     return div("stack maintenance-workspace-root",
-      await kpiHeader(summaryResult),
-      div("row between",
-        div("row",
-          field(l("Loại thiết bị", "Device type"), typeFilter),
-          field(t("status"), stateFilter)
-        ),
-        btn(l("Mở danh sách phiếu công tác", "Open work orders"), () => go("incidents", "", "jobs"), "primary")
-      ),
+      await kpiHeader(summaryResult, rows),
+      div("maintenance-health-toolbar",
+        field(l('Tìm thiết bị theo tên hoặc nhà máy','Find by equipment or plant name'),search),
+        field(l("Loại thiết bị", "Device type"), typeFilter), field(t("status"), stateFilter),
+        btn(l("Mở danh sách phiếu công tác", "Open work orders"), () => go("incidents", "", "jobs"), "primary"),
+        matched),
       card(l("Kết nối, dữ liệu và công việc", "Connectivity, measurements and work"),
         notice(
-          "Trạng thái dựa trên kết nối thực tế, độ mới dữ liệu và cảnh báo từ SQLite store. Chưa có kết luận sức khỏe điện hoặc chứng nhận thiết bị khi thiếu dữ liệu xác minh.",
-          "Status reflects active connectivity, data freshness and alarms from the SQLite store. Electrical health certification is unavailable without verified evidence."
+          "Theo kết nối, dữ liệu và công việc đã ghi nhận. Chưa đủ bằng chứng để kết luận sức khỏe điện của thiết bị.",
+          "Based on recorded connections, readings and work. Electrical health needs additional verified evidence."
         ),
         tableBox
       ),
       card(
-        l("Chẩn đoán suy giảm & Sức khỏe Cell pin lưu trữ (BESS Health & Degradation)", "BESS Battery Cell Health & Degradation Analytics"),
-        notice(
-          "Mô hình lão hóa điện hóa: Đánh giá độ phân kỳ điện áp giữa các cell (Cell Voltage Delta), nội trở nội tại (Internal Resistance) và suy hao dung lượng SOH do chu kỳ sạc/xả nhiệt độ cao.",
-          "Electrochemical aging analytics: Evaluates cell voltage variance, internal resistance growth, and capacity fade SOH from cycling and thermal stress."
-        ),
-        p(l("Chưa có số đo cell/BMS đã xác minh cho kết luận sức khỏe. Xem dữ liệu theo thiết bị; không suy đoán nội trở hoặc SOH.", "Verified cell/BMS observations are required. Inspect device measurements; resistance and SOH are not inferred.")),
+        l("Pin lưu trữ", "Battery storage"),
+        p(l('Xem dữ liệu pin và lập phiếu kiểm tra.', 'Inspect battery observations and plan maintenance.')),
+        observationDetails(l('Phạm vi đánh giá', 'Assessment scope'),
+          p(l("Chưa có số đo cell/BMS đã xác minh cho kết luận sức khỏe. Không suy đoán nội trở hoặc SOH.", "Verified cell/BMS observations are required for a health assessment. Resistance and SOH are not inferred."), 'muted')),
+        btn(l('Kiểm tra từng pin', 'Inspect individual batteries'), () => go('incidents', '', 'battery-review'), 'secondary'),
         btn(l("Xem dữ liệu sức khỏe thiết bị", "Inspect device health observations"), () => go("devices", "", "health")),
         operator() ? btn(l("+ Lập phiếu bảo trì cân bằng cell pin", "+ Work Order for Cell Balancing"), () => newJob(() => go("incidents", "", "jobs"), state.site, "")) : p(l("Chỉ Kỹ thuật viên mới có quyền lập phiếu.", "Technician permissions required."))
       ),
@@ -253,7 +304,7 @@ export function createMaintenanceWorkspace(ui) {
 
   // 2. SUBTAB: WORK ORDERS & EXECUTION
   async function jobs() {
-    let selected = state.tab || "", offset = 0, activeTab = "execution", openEpoch = 0;
+    let selected = state.tab || "", offset = 0, activeTab = "execution", openEpoch = 0, listEpoch = 0;
     const search = input("search");
     search.placeholder = l("Tìm theo tên hoặc mô tả...", "Search by title or description...");
     search.maxLength = 200;
@@ -262,16 +313,33 @@ export function createMaintenanceWorkspace(ui) {
     const late = select([["", l("Tất cả thời hạn", "All deadlines")], ["yes", l("Chỉ quá hạn", "Overdue only")]]);
     const list = div("record-list"), detail = div("stack"), actions = div("stack"), pager = div("toolbar");
 
-    async function reload() {
+    function filters() {
       const query = scope();
-      query.set("offset", offset);
-      query.set("limit", 20);
       if (search.value.trim()) query.set("q", search.value.trim());
       if (status.value) query.set("status", status.value);
       if (late.value) query.set("overdue", "true");
+      return query;
+    }
+    async function reload({keepSelection = false} = {}) {
+      const request = ++listEpoch;
+      ++openEpoch;
+      detail.replaceChildren();
+      actions.replaceChildren();
+      pager.replaceChildren();
+      list.replaceChildren(p(l("Đang tải…", "Loading…")));
+      const query = filters();
+      query.set("offset", offset);
+      query.set("limit", 20);
 
-      const page = await api("/maintenance/work-orders?" + query);
-      if (!selected) selected = page.items[0]?.id || "";
+      let page;
+      try { page = await api("/maintenance/work-orders?" + query); }
+      catch (error) {
+        if (request !== listEpoch) return;
+        list.replaceChildren(p(l("Không tải được danh sách công việc. Hãy thử lọc lại.", "Could not load work orders. Apply filters to retry.")));
+        throw error;
+      }
+      if (request !== listEpoch) return;
+      if (!(keepSelection && selected) && !page.items.some(row => row.id === selected)) selected = page.items[0]?.id || "";
 
       list.replaceChildren(...page.items.map((row) => {
         const item = btn("", async () => {
@@ -327,7 +395,15 @@ export function createMaintenanceWorkspace(ui) {
 
     async function open(id) {
       const epoch = ++openEpoch;
-      const data = await api(`/maintenance/work-orders/${encodeURIComponent(id)}`);
+      detail.replaceChildren(p(l("Đang tải…", "Loading…")));
+      actions.replaceChildren();
+      let data;
+      try { data = await api(`/maintenance/work-orders/${encodeURIComponent(id)}`); }
+      catch (error) {
+        if (epoch !== openEpoch) return;
+        detail.replaceChildren(p(l("Không tải được chi tiết. Chọn lại công việc để thử lại.", "Could not load details. Select the work order to retry.")));
+        throw error;
+      }
       if (epoch !== openEpoch) return;
 
       if (state.site && data.work_order.site_id !== state.site) {
@@ -442,10 +518,11 @@ export function createMaintenanceWorkspace(ui) {
         e("h2", l("Phiếu công tác O&M", "Maintenance Work Orders")),
         operator() ? btn(l("+ Tạo phiếu bảo trì", "+ Create work order"), () => newJob(async (row) => {
           selected = row.id;
-          await reload();
+          await reload({keepSelection: true});
         }), "primary") : null
       ),
       filter,
+      div("row", btn(l("Xuất CSV", "Export CSV"), () => ui.download("/maintenance/work-orders/export?" + filters(), "work-orders.csv"))),
       div("workbench-layout",
         card(l("Danh sách công việc", "Work list"), list, pager),
         detail,
@@ -453,15 +530,20 @@ export function createMaintenanceWorkspace(ui) {
       )
     );
 
-    await reload();
+    await reload({keepSelection: true});
     return root;
   }
 
-  function newJob(done, initialSiteId = "", initialDeviceId = "") {
-    const site = siteSelect(initialSiteId || state.site);
+  function newJob(done, initialSiteId = "", initialDeviceId = "", controlEquipment = null, reviewedSetting = "") {
+    const site = controlEquipment ? null : siteSelect(initialSiteId || state.site);
     const title = requiredInput("text");
     const description = area("", false);
-    const device = select([["", l("Toàn nhà máy", "Whole plant")]]);
+    const device = controlEquipment ? null : select([["", l("Toàn nhà máy", "Whole plant")]]);
+    if (controlEquipment) {
+      title.value = l("Rà điều kiện điều khiển", "Review control prerequisites");
+      description.required = true;
+      if (reviewedSetting) description.value = l("Thiết lập cần kiểm tra", "Setting to review") + " · " + reviewedSetting;
+    }
     const severity = select(severities(), "medium");
     const due = input("date");
     title.maxLength = 200;
@@ -470,33 +552,39 @@ export function createMaintenanceWorkspace(ui) {
       const devRows = (state.fleet.devices || []).filter((row) => row.site_id === site.value);
       device.replaceChildren(...select([
         ["", l("Toàn nhà máy", "Whole plant")],
-        ...devRows.map((row) => [row.id, row.name || row.vendor_id]),
+        ...equipmentChoices(devRows),
       ]).children);
+      device.value = "";
       if (initialDeviceId && devRows.some((d) => d.id === initialDeviceId)) {
         device.value = initialDeviceId;
       }
     }
 
-    site.onchange = syncDevices;
-    syncDevices();
+    if (site) {
+      site.onchange = syncDevices;
+      syncDevices();
+    }
 
     const f = form(async () => {
       const row = await api("/records/work_order", {
-        site_id: site.value,
+        site_id: controlEquipment?.device.site_id || site.value,
         title: title.value.trim(),
         description: description.value,
-        device_id: device.value || null,
+        device_id: controlEquipment?.device.id || device.value || null,
         severity: severity.value,
         due_date: due.value || null,
       });
+      if (!f.isConnected) return;
       closeDialog();
       await done(row);
     }, l("Tạo phiếu", "Create work order"));
 
     f.finish(
-      field(t("plants"), site),
+      controlEquipment ? div("incident-draft-scope", e("strong", controlEquipment.label),
+        e("small", [controlEquipment.site, controlEquipment.vendor].filter(Boolean).join(" · "), "muted"),
+        p(l("Phiếu giao việc nội bộ trong SolarOne.", "Internal work order in SolarOne."), "small muted")) : field(t("plants"), site),
       field(l("Tên công việc", "Work title"), title),
-      field(t("devices"), device),
+      device ? field(t("devices"), device) : null,
       field(l("Mức độ nghiêm trọng", "Severity"), severity),
       field(l("Mô tả công việc", "Work description"), description),
       field(l("Hạn hoàn tất", "Due date"), due)
@@ -800,9 +888,7 @@ export function createMaintenanceWorkspace(ui) {
         mode = key;
         await drawContent();
       }),
-      operator() ? btn(l("+ Thêm kế hoạch định kỳ", "+ New preventive plan"), () => newPlan(async () => {
-        await plans();
-      }), "primary") : null
+      operator() ? btn(l("+ Thêm kế hoạch định kỳ", "+ New preventive plan"), () => newPlan(() => ui.refresh()), "primary") : null
     );
 
     root.append(subNav, contentBox);
@@ -828,7 +914,7 @@ export function createMaintenanceWorkspace(ui) {
               e("small", plan.instructions.slice(0, 80) + (plan.instructions.length > 80 ? "…" : ""))
             ),
             siteName(plan.site_id),
-            plan.device ? `${plan.device.name} (${plan.device.vendor || "—"})` : l("Toàn nhà máy", "Whole plant"),
+            plan.device ? `${equipmentName(plan.device.id,plan.site_id,plan.device.name)} (${plan.device.vendor || "—"})` : l("Toàn nhà máy", "Whole plant"),
             `${plan.interval_days} ` + l("ngày", "days"),
             div("row",
               plan.next_due,
@@ -843,23 +929,11 @@ export function createMaintenanceWorkspace(ui) {
                 go("incidents", "", "jobs");
               }) : null,
               operator() ? btn(plan.enabled ? l("Tạm dừng", "Pause") : l("Kích hoạt", "Enable"), async () => {
-                await api(`/workbench/maintenance_plan`, {
-                  id: plan.id,
+                await api(`/maintenance/plans/${encodeURIComponent(plan.id)}/enabled`, {
                   revision: plan.revision,
-                  data: {
-                    site_id: plan.site_id,
-                    device_id: plan.device_id,
-                    name: plan.name,
-                    interval_days: plan.interval_days,
-                    next_due: plan.next_due,
-                    instructions: plan.instructions,
-                    severity: plan.severity,
-                    enabled: !plan.enabled,
-                  },
+                  enabled: !plan.enabled,
                 });
-                const refreshed = await api("/maintenance/plans?" + scope());
-                plansResult.items = refreshed.items;
-                await drawContent();
+                await ui.refresh();
               }) : null
             ),
           ])
@@ -867,8 +941,8 @@ export function createMaintenanceWorkspace(ui) {
 
         contentBox.replaceChildren(
           card(l("Danh mục kế hoạch bảo trì phòng ngừa định kỳ", "Preventive Maintenance Plans"),
-            notice("Kế hoạch định kỳ được kiểm tra tự động bởi Controller runtime. Khi đến hạn, hệ thống tự động sinh phiếu công tác với source: MAINTENANCE_PLAN.",
-              "Preventive schedules are polled automatically by the controller runtime. When due, work orders are automatically created with source: MAINTENANCE_PLAN."),
+            notice("Kế hoạch đang bật sẽ tạo phiếu công tác khi đến hạn.",
+              "Enabled plans create work orders when due."),
             tbl,
             !rows.length ? p(l("Chưa có kế hoạch bảo trì định kỳ nào trong phạm vi này.", "No preventive maintenance plans in this scope.")) : null
           )
@@ -898,8 +972,9 @@ export function createMaintenanceWorkspace(ui) {
       const devRows = (state.fleet.devices || []).filter((row) => row.site_id === site.value);
       device.replaceChildren(...select([
         ["", l("Toàn nhà máy", "Whole plant")],
-        ...devRows.map((row) => [row.id, row.name || row.vendor_id]),
+        ...equipmentChoices(devRows),
       ]).children);
+      device.value = "";
     }
     site.onchange = syncDevices;
     syncDevices();
@@ -1016,14 +1091,12 @@ export function createMaintenanceWorkspace(ui) {
 
     const header = div("row between",
       e("h3", l("Danh mục Firmware & Hàng đợi OTA", "Firmware Inventory & OTA Queue")),
-      technical() ? btn(l("+ Yêu cầu nâng cấp Firmware", "+ Stage OTA Upgrade"), () => stageFirmwareDialog(async () => {
-        await firmware();
-      }), "primary") : null
+      technical() ? btn(l("+ Yêu cầu nâng cấp Firmware", "+ Stage OTA Upgrade"), () => stageFirmwareDialog(() => ui.refresh()), "primary") : null
     );
     root.append(header);
 
     // Section: Device Firmware Inventory
-    const invRows = fwData.inventory;
+    const invRows = ordered(fwData.inventory);
     const invTable = table(
       [
         t("devices"),
@@ -1036,16 +1109,14 @@ export function createMaintenanceWorkspace(ui) {
         "",
       ],
       invRows.map((d) => [
-        btn(d.name, () => deviceDetail(d.device_id)),
+        btn(equipmentName(d.device_id,d.site_id,d.name), () => deviceDetail(d.device_id)),
         siteName(d.site_id),
         `${d.vendor} ${d.model || ""}`,
         d.serial || "—",
         badge(d.current_firmware, "gray"),
         badge(d.online == null ? l("Chưa rõ kết nối", "Connectivity unknown") : d.online ? l("Trực tuyến", "Online") : l("Mất kết nối", "Offline"), d.online == null ? "gray" : d.online ? "good" : "bad"),
         d.preflight.passed ? badge(l("Đạt kiểm tra sơ bộ", "Preliminary checks passed")) : badge(l("Chưa đạt điều kiện", "Blocked"), "bad"),
-        technical() ? btn(l("Nâng cấp OTA", "Stage OTA"), () => stageFirmwareDialog(async () => {
-          await firmware();
-        }, d.site_id, d.device_id)) : "—",
+        technical() ? btn(l("Nâng cấp OTA", "Stage OTA"), () => stageFirmwareDialog(() => ui.refresh(), d.site_id, d.device_id)) : "—",
       ])
     );
 
@@ -1066,23 +1137,23 @@ export function createMaintenanceWorkspace(ui) {
         "",
       ],
       reqRows.map((req) => [
-        btn(req.device_name || req.device_id, () => deviceDetail(req.device_id)),
+        btn(equipmentName(req.device_id,req.site_id,req.device_name), () => deviceDetail(req.device_id)),
         req.vendor,
         badge(req.current_firmware, "gray"),
         badge(req.target_version, "blue"),
         e("code", req.sha256.slice(0, 12) + "…"),
         date(req.maintenance_window),
-        badge(req.state, req.state === "COMPLETED" ? "good" : req.state === "QUEUED_FOR_MAINTENANCE_WINDOW" ? "blue" : "warn"),
+        badge(firmwareState(req.state), req.state === "QUEUED_FOR_MAINTENANCE_WINDOW" ? "blue" : "warn"),
         btn(l("Xem chi tiết", "Details"), () => {
           showDialog(
             l("Chi tiết yêu cầu firmware", "Firmware request details"),
             div("stack",
-              fact(l("Thiết bị", "Device"), req.device_name || req.device_id),
+              fact(l("Thiết bị", "Device"), equipmentName(req.device_id,req.site_id,req.device_name)),
               fact(l("Phiên bản mục tiêu", "Target version"), req.target_version),
               fact(l("SHA-256 đầy đủ", "Full SHA-256"), req.sha256),
               fact(l("Tài liệu phát hành", "Release reference"), req.release_reference),
               fact(l("Cửa sổ bảo trì", "Maintenance window"), date(req.maintenance_window)),
-              fact(l("Trạng thái", "Status"), req.state),
+              fact(l("Trạng thái", "Status"), firmwareState(req.state)),
               p(req.notes || l("Không có ghi chú thêm.", "No additional notes."))
             )
           );
@@ -1091,8 +1162,8 @@ export function createMaintenanceWorkspace(ui) {
     );
 
     root.append(card(l("Hàng đợi nâng cấp Firmware (OTA Staging Queue)", "OTA Upgrade Queue"),
-      notice("Hàng đợi OTA được lưu trữ an toàn trong SQLite store. Lệnh nâng cấp chỉ được nạp tới thiết bị trong cửa sổ bảo trì đã xác nhận.",
-        "OTA requests are safely stored in the SQLite store. Upgrade commands are only delivered to equipment during the verified maintenance window."),
+      notice("Đây là yêu cầu đã lưu, chưa gửi tới thiết bị. Nâng cấp thực tế cần trình điều khiển được nghiệm thu và xác nhận riêng.",
+        "These are saved requests, not device upgrades. Actual delivery requires an accepted driver and separate confirmation."),
       reqTable, !reqRows.length ? p(l("Chưa có yêu cầu nâng cấp firmware nào đang chờ xử lý.", "No pending firmware upgrade requests.")) : null));
 
     return root;
@@ -1115,8 +1186,9 @@ export function createMaintenanceWorkspace(ui) {
       const devRows = (state.fleet.devices || []).filter((row) => row.site_id === site.value);
       device.replaceChildren(...select([
         ["", l("Chọn thiết bị...", "Select device...")],
-        ...devRows.map((row) => [row.id, `${row.name || row.vendor_id} (${row.identity?.firmware || "FW ?"})`]),
+        ...equipmentChoices(devRows).map(([id,label]) => [id, `${label} (${equipmentById.get(id)?.device.identity?.firmware || 'FW ?'})`]),
       ]).children);
+      device.value = "";
       if (initialDeviceId && devRows.some((d) => d.id === initialDeviceId)) {
         device.value = initialDeviceId;
       }
@@ -1129,7 +1201,7 @@ export function createMaintenanceWorkspace(ui) {
         showDialog(l("Lỗi", "Error"), p(l("Vui lòng chọn thiết bị cần nâng cấp.", "Please select a target device.")));
         return;
       }
-      await api("/api/maintenance/firmware/stage", {
+      await api("/maintenance/firmware/stage", {
         site_id: site.value,
         device_id: device.value,
         target_version: targetVersion.value.trim(),
@@ -1140,7 +1212,7 @@ export function createMaintenanceWorkspace(ui) {
       });
       closeDialog();
       await done();
-    }, l("Xếp hàng nâng cấp", "Stage upgrade"));
+    }, l("Lưu yêu cầu", "Save request"));
 
     f.finish(
       timeHint(),
@@ -1154,8 +1226,8 @@ export function createMaintenanceWorkspace(ui) {
       field(l("Cửa sổ bảo trì cho phép", "Maintenance window"), windowDate),
       field(l("Ghi chú an toàn", "Safety notes"), notes),
       notice(
-        "Chỉ tải lên gói firmware nhúng đã được kiểm toán và ký số bởi nhà sản xuất thiết bị gốc. Hệ thống sẽ lưu vết kiểm toán bất biến cho hành động này.",
-        "Only stage verified embedded packages cryptographically signed by the OEM. The system immutably logs an audit trail event for this action."
+        "Lưu thông tin phiên bản và mã kiểm tra để đối chiếu. Thao tác này không tải gói firmware và không nâng cấp thiết bị.",
+        "Save version and checksum details for review. This does not upload firmware or upgrade equipment."
       )
     );
 
@@ -1167,7 +1239,7 @@ export function createMaintenanceWorkspace(ui) {
     return await calendarSection();
   }
 
-  return { health, jobs, plans, firmware, calendar };
+  return { health, jobs, plans, firmware, calendar, newJob };
 }
 
 // Full page standalone renderer

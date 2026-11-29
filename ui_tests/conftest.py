@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -13,7 +14,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -104,7 +105,9 @@ def browser_page(fixture_server, request):
         finally:
             output = ROOT / "work" / "qa-audit"
             output.mkdir(parents=True, exist_ok=True)
-            name = request.node.name
+            # Parameter values may contain IANA zones or long structured inputs.
+            # Proof names are local filenames, never test-supplied paths.
+            name = re.sub(r"[^\w.\[\]-]", "_", request.node.name)[:180]
             (output / (name + ".html")).write_text(page.content(), encoding="utf-8")
             (output / (name + ".txt")).write_text(page.locator("body").inner_text(), encoding="utf-8")
             (output / (name + "-http.json")).write_text(json.dumps(failures), encoding="utf-8")
@@ -121,3 +124,19 @@ def login(page, origin, account="ui-review"):
     page.get_by_role("button", name="Open workspace →", exact=True).click()
     # The shared mobile drawer is intentionally closed after authentication.
     page.locator('.topbar').wait_for()
+
+
+def select_control_function(page, intent, root=None):
+    """Open the shared equipment settings panel; selection never sends a command."""
+    panel = page.locator('dialog.control-settings-panel')
+    if panel.count() and panel.locator(f'.control-function-choice[data-intent="{intent}"]').count():
+        panel.locator(f'.control-function-choice[data-intent="{intent}"]').click()
+        return panel
+    if panel.count():
+        page.keyboard.press('Escape')
+        expect(panel).to_have_count(0)
+    owner = root if root is not None else page.locator('.control-primary').last
+    owner.locator(f'.control-group-card[data-intents~="{intent}"]').click()
+    expect(panel).to_be_visible()
+    panel.locator(f'.control-function-choice[data-intent="{intent}"]').click()
+    return panel

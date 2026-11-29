@@ -31,8 +31,13 @@ export function ruleOverview(ui,rules){
       choice.append(e('b',r.name),e('span',ui.siteName(r.site_id)),e('small',`${r.conditions.length} ${l('điều kiện','conditions')} · ${r.actions.length} ${l('đề xuất','proposals')}`));return choice;
     }));
     if(!rows.length)list.append(p(l('Chưa có quy tắc phù hợp. Tạo bản nháp để bắt đầu.','No matching rules. Create a draft to get started.'),'field-help'));
-    detail.replaceChildren(e('h3',rule?.name||l('Chưa chọn quy tắc','No rule selected')),
-      p(rule?.description||l('Chọn quy tắc để xem điều kiện và hành động đề xuất.','Choose a rule to inspect its conditions and proposed actions.'),'field-help'));
+    detail.replaceChildren(e('h3',rule?.name||l('Chưa chọn quy tắc','No rule selected')));
+    if (rule?.description) detail.append(p(rule.description,'field-help'));
+    if (!rule) {
+      detail.append(p(l('Thêm quy tắc hoặc thay đổi bộ lọc để xem cấu hình.', 'Add a rule or adjust the filter to inspect settings.'), 'muted'));
+      evaluation.append(p(l('Chọn một quy tắc để chạy thử.', 'Select a rule to run a dry run.'), 'muted'));
+      return;
+    }
     const stages=div('rule-stages');
     stages.append(div('rule-stage',icon('clock'),e('b',l('Đánh giá','Evaluate')),p(l('Khi chạy thử hoặc bật theo dõi.','On dry run or when monitoring is enabled.'),'field-help')),
       div('rule-stage',icon('activity'),e('b',l('Tất cả điều kiện','All conditions')),p(l('Cùng đúng · số đo mới · đúng đơn vị','All match · fresh readings · exact units'),'field-help')),

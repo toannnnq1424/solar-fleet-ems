@@ -1,4 +1,4 @@
-import { l, t, date } from "./i18n.js";
+import { l, t, date, number } from "./i18n.js";
 
 const metricNames = {
   pv_w: ["Công suất mặt trời", "Solar power"],
@@ -38,7 +38,7 @@ const messages = {
 };
 const label = key => messages[key] ? l(...messages[key]) : key;
 const metricLabel = key => metricNames[key] ? l(...metricNames[key]) : key;
-const reading = (value, unit) => value == null ? "—" : `${Number(value).toLocaleString(l("vi-VN", "en-US"), {maximumFractionDigits: 6})} ${unit || ""}`;
+const reading = (value, unit) => value == null ? "—" : `${number(Number(value), 6)} ${unit || ""}`;
 
 export async function renderMappingWorkspace(ui, siteId) {
   const { state, e, div, p, btn, card, table, field, input, select, notice,

@@ -148,18 +148,11 @@ class TestGeneratorController:
 
 class TestVendorDeviceTranslator:
     def test_translate_goodwe(self):
-        reqs = VendorDeviceTranslator.translate_goodwe(
-            slave_id=1,
-            work_mode=StandardWorkMode.BACKUP_UPS,
-            export_limit_w=5000,
-        )
-        assert len(reqs) == 2
-        # Mode register 45352, Backup = 4
-        assert reqs[0].register_address == 45352
-        assert reqs[0].values == [4]
-        # Export limit register 45354
-        assert reqs[1].register_address == 45354
-        assert reqs[1].values == [5000]
+        # These addresses were battery voltage settings, not mode/export.
+        # Never return a plausible packet from a vendor string alone.
+        with pytest.raises(ValueError, match="GOODWE_LOCAL_CONTROL_CONTRACT_UNAVAILABLE"):
+            VendorDeviceTranslator.translate_goodwe(
+                slave_id=1, work_mode=StandardWorkMode.BACKUP_UPS, export_limit_w=5000)
 
     def test_translate_sungrow(self):
         reqs = VendorDeviceTranslator.translate_sungrow(

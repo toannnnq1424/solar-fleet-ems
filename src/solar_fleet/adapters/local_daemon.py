@@ -41,8 +41,8 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Callable
 
+from ..goodwe_local_client import GOODWE_UDP_PORT, create_goodwe_local_adapter
 from .eybond_local import EybondLocalAdapter
-from .goodwe_local import GoodWeLocalAdapter
 from .interfaces import TelemetrySnapshot
 from .modbus_local import ModbusTcpPoller
 from .solarman_local import SolarmanV5Poller
@@ -58,13 +58,34 @@ FAILURE_BACKOFF_S = 60.0
 MAX_BACKOFF_S = 600.0
 
 
+def resolve_local_device_port(transport: str, port: int | None = None) -> int:
+    """Resolve an omitted port without changing an explicit transport or port."""
+    defaults = {
+        "modbus_tcp": 502,
+        "solarman_v5": 8899,
+        "goodwe_udp": GOODWE_UDP_PORT,
+        "eybond_local": 8000,
+        "sunsynk_local": 502,
+        "sunsynk_modbus": 502,
+    }
+    if transport not in defaults:
+        raise ValueError("LOCAL_DEVICE_TRANSPORT_INVALID")
+    if port is None:
+        return defaults[transport]
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("LOCAL_DEVICE_PORT_INVALID")
+    if transport == "goodwe_udp" and port != GOODWE_UDP_PORT:
+        raise ValueError("GOODWE_LOCAL_TRANSPORT_PORT_MISMATCH")
+    return port
+
+
 @dataclass
 class LocalDeviceConfig:
     """Configuration for a single locally polled device."""
     device_id: str
     transport: str             # "modbus_tcp" | "solarman_v5" | "goodwe_udp" | "eybond_local"
     address: str               # IPv4 address of inverter / logger
-    port: int                  # TCP or UDP port
+    port: int | None = field(default=None, kw_only=True)  # None preserves port omission
     vendor: str                # Vendor brand ("growatt" | "sungrow" | "huawei" | "eybond" | "goodwe" | ...)
     model_series: str = ""     # For Modbus profile selection ("SPH" | "SHx" | "SUN2000" | ...)
     unit_id: int = 1           # Modbus unit / slave ID
@@ -73,6 +94,15 @@ class LocalDeviceConfig:
     timeout_s: float = 5.0             # Per-request timeout
     request_delay_s: float = 0.1      # Delay between register block reads
     extra: dict[str, Any] = field(default_factory=dict)  # Vendor-specific params
+    revision: str | None = None
+
+    def __post_init__(self) -> None:
+        resolve_local_device_port(self.transport, self.port)
+
+    @property
+    def resolved_port(self) -> int:
+        """Effective port for the explicitly selected transport."""
+        return resolve_local_device_port(self.transport, self.port)
 
 
 @dataclass
@@ -81,6 +111,7 @@ class PollResult:
     device_id: str
     snapshot: TelemetrySnapshot
     polled_at: datetime
+    revision: str | None = None
 
 
 @dataclass
@@ -133,17 +164,19 @@ class LocalDevicePoller:
         transport = cfg.transport
 
         if transport == "goodwe_udp":
-            return GoodWeLocalAdapter(
+            return create_goodwe_local_adapter(
                 address=cfg.address,
+                transport=transport,
                 port=cfg.port,
                 timeout=cfg.timeout_s,
                 device_sn=cfg.device_id,
                 family=cfg.extra.get("family"),
             )
+        port = cfg.resolved_port
         if transport == "eybond_local":
             return EybondLocalAdapter(
                 address=cfg.address,
-                port=cfg.port,
+                port=port,
                 unit_id=cfg.unit_id,
                 timeout=cfg.timeout_s,
                 request_delay=cfg.request_delay_s,
@@ -152,7 +185,7 @@ class LocalDevicePoller:
             return ModbusTcpPoller(
                 device_id=cfg.device_id,
                 address=cfg.address,
-                port=cfg.port,
+                port=port,
                 unit_id=cfg.unit_id,
                 vendor=cfg.vendor,
                 model_series=cfg.model_series,
@@ -165,7 +198,7 @@ class LocalDevicePoller:
             return SolarmanV5Poller(
                 device_id=cfg.device_id,
                 address=cfg.address,
-                port=cfg.port,
+                port=port,
                 unit_id=cfg.unit_id,
                 logger_serial=cfg.logger_serial,
                 vendor=cfg.vendor,
@@ -176,7 +209,7 @@ class LocalDevicePoller:
         if transport in ("sunsynk_local", "sunsynk_modbus"):
             return SunsynkLocalAdapter(
                 address=cfg.address,
-                port=cfg.port,
+                port=port,
                 unit_id=cfg.unit_id,
                 timeout=cfg.timeout_s,
                 request_delay=cfg.request_delay_s,
@@ -228,6 +261,7 @@ class LocalDevicePoller:
                     device_id=self.config.device_id,
                     snapshot=snapshot,
                     polled_at=datetime.now(UTC),
+                    revision=self.config.revision,
                 )
                 self.on_snapshot(result)
                 return result
@@ -300,7 +334,7 @@ class LocalDevicePoller:
             self.config.device_id,
             self.config.transport,
             self.config.address,
-            self.config.port,
+            self.config.resolved_port,
             self.config.poll_interval_s,
         )
         try:
@@ -374,7 +408,7 @@ class LocalAgentDaemon:
 
     def add_device(self, config: LocalDeviceConfig) -> None:
         """Register a device for polling. Dynamically starts task if daemon is running."""
-        if config.device_id in self._pollers:
+        if any(current.device_id == config.device_id for current in self._configs):
             raise ValueError(f"Device {config.device_id!r} already registered")
         self._configs.append(config)
         if self._running:
@@ -474,7 +508,7 @@ class LocalAgentDaemon:
                     "device_id": config.device_id,
                     "transport": config.transport,
                     "address": config.address,
-                    "port": config.port,
+                    "port": config.resolved_port,
                     "vendor": config.vendor,
                     "model_series": config.model_series,
                     "profile_id": poller.profile_id if poller else f"{config.vendor}:{config.model_series or 'default'}",

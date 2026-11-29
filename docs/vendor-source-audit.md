@@ -1,6 +1,835 @@
-> **Historical snapshot — superseded for current implementation.** See [23 September adapter audit](vendor-adapter-audit-2026-09-23.md) and [26-screen coverage](mockup-coverage.md). Counts and completion claims below describe an older state; they are not current acceptance. Current registries are synchronized with 61 unique IDs, including explicitly withdrawn claims.
+## Fleet connection, alerts and production trends
+
+<a id="calendar-benchmark-29-nov"></a>
+## Đối chiếu kỳ và công suất AC · 29/11/2026
+
+SolarOne dùng đường lịch sử ngày Deye đã đối chiếu và nhận dạng múi giờ bằng danh mục trạm. Trong một bản nhận Deye thật, ba trường InverterOutputPowerL1, InverterOutputPowerL2, InverterOutputPowerL3 trùng tổng có dấu của TotalInverterOutputPower, cùng đơn vị W. Adapter chỉ lấy khóa tổng có đơn vị W trên đúng biến tần đã liên kết. Phép chiếu phục vụ giám sát. Lịch sử thô Deye, công suất PV và chiều PCC cần đối chiếu riêng theo kênh. SVE dùng bản năm có tháng đã khép và tháng đang chạy đủ ngày. [Deye latest](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html#device_latest) · [Lịch sử thô Deye](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html#device_history_raw) · [SVE annual charts](#sve-annual-charts-and-current-alarms--18-november-2026).
+
+
+- The public Deye Swagger schema supplies four connection values and station alert status and timestamps. The logged-in portal showed matching connection counts and uses kWp for installed capacity. The plant manual independently identifies this unit. The historical power schema omits the unit, so the trend projection reports a percentage of the peak observed among the returned samples. A station-alert query counts open entries within its checked 31-day window. [EU OpenAPI](https://eu1-developer.deyecloud.com/v2/api-docs) · [Plant manual](https://www.deyeinverter.com/deyeinverter/2025/12/04/DeyeCloudOperationManualforCreatingPlants.pdf).
+- SVE exposes the reviewed Production series in W and an independent current-alarm feed. Overview can sum aligned samples from up to four discovered inverters in one timezone, and uses the current alarm feed for a single-inverter plant. Existing SEMS+ station series carry an absolute power unit. [SVE monitoring review](#sve_monitoring_ui_20261111) · [Overview backlog](vendor-feature-backlog-2026-10-05.md#fleet-overview-signals).
+- Live EU Deye OpenAPI returned numeric Unix-second power timestamps. For the same plant and dates, `station/history` with granularity 2 matched the DeyeCloud export's kWh daily production on three adjacent closed days. The field `generationValue` is qualified for this daily projection. Keep scope, expected dates, count, and zero explicit. Other daily fields, absolute historic power units and a complete lifetime source remain pending. [Deye calendar history](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html#station_history).
+
+- SEMS+ HK exposes the selected-inverter alarm page with calendar dates and the occurring filter. Overview asks for explicit dates, checks all pages within its request budget and sums occurrence records across up to two bound inverters. The result identifies the chosen dates and inverter count. Calendar timezone, cross-inverter incident identity and alarm coverage outside the selected devices remain unverified. [SEMS+ native alarm page](evidence/vendor-alarm-interface-plan-2026-10-28.md#qualified-native-page-request-and-observed-response).
+
+## SOC cấp biến tần Deye · 29/11/2026
+
+Trong 13 biến tần Deye, bốn bản nhận có `SOC` và ba có `SoC2`, đều đơn vị %. SolarOne hiển thị hai trường độc lập với mốc đo của biến tần và giữ nguyên `BMSSOC` cùng `BMS2SOC` trong số liệu gốc. Chưa có số đo cấp cell hoặc bằng chứng dùng các trường này để suy ra điện năng sạc/xả cấp trạm. [Bản ghi nguồn](evidence/source-registry.json).
+
+## Số đo điện riêng biến tần và yêu cầu đọc cấu hình Deye · 29/11/2026
+
+Lượt đọc 13 biến tần xác nhận `TotalConsumptionPower`, `TotalGridPower` và `DailyActiveProduction` với đơn vị tương ứng W, W và kWh. Bốn biến tần có điện áp, công suất và SOC từ BMS. Ba biến tần có thêm dữ liệu pin thứ hai. Adapter hiển thị riêng các kênh này, số liệu lưới theo pha và điện năng tác dụng trong ngày. Giữ dấu công suất gốc; các kênh này chưa chứng minh chiều tại điểm đấu nối hoặc ranh giới bộ pin của nhà máy. Năm trạm thiếu điện năng pin đồng thời thiếu hai bộ đếm sạc/xả hiện tại ở tất cả biến tần liên kết trong lượt đối chiếu. [Deye latest](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html#device_latest).
+
+Yêu cầu đọc thiết bị dùng cặp `strategy/dynamicControl/read` và `readResult`. SolarOne giữ kết quả riêng, xác nhận mã yêu cầu và số sê-ri khi hãng trả, và chỉ công bố các khóa cấu hình có trong tài liệu. Lượt EU tại Cà Mau nhận mã chấp nhận `1106000`, gặp `2104013` khi tra sớm và nhận 12 trường sau khi tra tiếp đúng yêu cầu. Không có bằng chứng ngữ nghĩa chung của `2104013` ngoài lượt tra kết quả này. Hợp đồng không xác lập đồng hồ thu thập thiết bị ở kết quả. Mốc `collectionTime` của bản chấp nhận yêu cầu mô tả số liệu đã có gần nhất và không chứng minh giờ đọc cấu hình. Phản hồi đọc này phục vụ xem cấu hình và không đủ để xác minh lệnh thay đổi. [Tài liệu yêu cầu đọc](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html#strategy_dynamic_control_read_result).
+
+## GoodWe SEC3000C read profile · 28 November 2026
+
+The official v06 specification supplies the system-wide register scope,
+function code, signed/unsigned widths, gains and logical device address.
+The packaged profile reads sixteen fields from §2.1 using the FC03 transport
+in §3.3.3. That includes four readable settings for baseline comparison.
+The ESS reactive-power row in §2.1 lists kW, while the meter reactive-power
+rows in §2.2 use kVar. The profile preserves the decoded ESS value without
+assigning a unit. The scope is SEC3000C system-wide, with child assets and
+write acceptance still open. The exact PDF digest is recorded in the source
+registry entry `GOODWE_SEC3000C_MODBUS_V06`.
+[Specification](https://br.goodwe.com/Ftp/EN/Downloads/GW_SEC3000C_MODBUS-Interface-Definition-Description-EN.pdf).
+
+## Shared station metadata and report clocks · 28 November 2026
+
+- Deye's reviewed station directory contains an address and coordinates. The shared read projection uses the address and a valid coordinate pair from discovery under the currently active account credential. An operator location takes precedence. The same-station latest endpoint supplies aggregate PV, load and SOC. Its power and SOC stay distinct from calendar energy. The public schema leaves daily energy units unspecified. The production mapping was subsequently qualified by matching selected dates to the DeyeCloud export. [Deye station directory](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html#station_list) · [Deye station history](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html#station_history).
+- The SVE site directory UI converts capacity from Wp to kWp and renders `ETotal` with Wh units. SolarOne converts total energy to kWh with the inventory receipt's own deadline. The independent calendar date of a valid SVE daily report is used on fleet and map views. The same timestamp rules for instant power still apply. [SVE directory UI](https://monitoring.sve.vn/dist/p__GroupList__index.7f5c2743.async.js) · [Vendor Backlog](vendor-feature-backlog-2026-10-05.md#fleet-directory-09).
+
+## GoodWe SEMS+ logger and battery banks, and Deye collectors · 28 November 2026
+
+Public vendor documentation and local contracts reviewed on 28 November. The
+operational counts below come from earlier backlog receipts.
+
+- **SEMS+ HK device scope.** GW-COLLECTION-01 recorded 10/10 replies and 7/10
+  devices with measurements. The SEC3000C logger and two `BATTERY_BANK` rows
+  returned empty telemetry. `GoodWePlus` allows omitted `data` on successful
+  telemetry replies for those discovered types and leaves their readings
+  unknown. `relatedDevices` records inverter-to-bank and bank-to-`BAT_SYS`
+  associations. Child SOC and reported kW require the child's own unit-bearing
+  factors and receipt. The downlink reader is scoped to `DONGLE` and the HK
+  chart reader to `INVERTER`.
+  [Backlog](vendor-feature-backlog-2026-10-05.md#gw-collection-01) ·
+  [Related-equipment evidence](evidence/goodwe-related-equipment-2026-10-25.md) ·
+  [Adapter](../src/solar_fleet/adapters/goodwe_plus.py#L575) ·
+  [Chart scope](../src/solar_fleet/adapters/goodwe_device_charts.py#L52)
+- **GoodWe local and partner read candidates.** SEC3000C Modbus TCP v06
+  §2.1 documents RO function `0x03` at logical ID 0, including system PV power
+  (`20025`) and ESS power (`25011`). Those fields describe the controller's
+  connected system. §§2.3–2.5 require the addressed inverter or integrated
+  cabinet's own register map. The embedded manual §7.1.2 describes device
+  monitoring for hybrid inverters including their batteries. The SEMS+ app
+  manual §2.2.2 shows battery-system SOC and power in device detail. GoodWe's
+  organization OpenAPI lists datalogger data and its separately authorized
+  monitoring API lists BMS data under inverter monitoring. Open for this HK
+  installation are the SEC3000C cloud diagnostics schema and API access,
+  firmware and authorized local device mapping, and a per-bank identity, unit,
+  sign and acquisition timestamp contract.
+  [Modbus v06](https://en.goodwe.com/Ftp/EN/Downloads/GW_SEC3000C_MODBUS-Interface-Definition-Description-EN.pdf) ·
+  [SEC3000C manual v1.3](https://nl.goodwe.com/Ftp/EN/Downloads/User%20Manual/GW_SEC3000C_User-Manual-EN.pdf) ·
+  [SEMS+ app manual](https://emea.goodwe.com/Ftp/EN/Downloads/User%20Manual/GW_SEMS-PLUS-APP_User-Manual-EN.pdf) ·
+  [GoodWe API tables 2–3](https://community.goodwe.com/static/images/2024-08-20597794.pdf)
+- **Deye EMEA/APAC collector inventory.** `POST /v1.0/station/listWithDevice`
+  documents a `COLLECTOR` filter. The existing `/v1.0/station/device` read
+  already documents `deviceId`, nullable `parentId`, `connectStatus` and
+  last-update `collectionTime` on each device row. This supports a candidate
+  inventory/status view and reported associations after a unique same-station,
+  same-account ID match. The shared decoder expects `reportedRelationship`.
+  The Deye adapter currently returns the rows without that join. The inventory
+  timestamp is the device's last data update. The power and SOC from
+  `/v1.0/station/latest` are plant aggregates.
+  [EMEA/APAC OpenAPI](https://eu1-developer.deyecloud.com/v2/api-docs) ·
+  [Device-list schema](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html#station_device) ·
+  [Local adapter](../src/solar_fleet/adapters/deye.py#L303) ·
+  [Shared relationship contract](core-extension-contract.md)
+- **Deye collector measurements remain open.** DEYE-AUTH-TTL-01 recorded
+  13 collector inventory rows and readings from 13/13 inverters. The 48-field
+  diagnostic sample was an inverter. The published `/device/latest` type
+  selector omits `COLLECTOR`, and `/device/measurePoints` defaults to
+  `INVERTER` and omits `COLLECTOR` despite the local request schema accepting
+  it. The vendor still needs to confirm collector model/firmware and account
+  coverage, supported diagnostic fields, status codes and timestamp semantics.
+  [Backlog](vendor-feature-backlog-2026-10-05.md#deye-auth-ttl-01) ·
+  [Latest schema](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html#device_latest) ·
+  [Measure-points schema](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html#device_measure_points) ·
+  [Local request contract](../src/solar_fleet/data/deye-contract.json)
+
+## Shared observations and SolarOne Excel · 27 November 2026
+
+The follow-up multi-inverter report uses the existing per-device catalogue and
+calendar API. SVE advertises a year with monthly observations. An annual
+comparison requires a unique supported group on each included device and the
+same returned local calendar range. The shared totals require a value per
+month in that range. The current month may still be partial. Public-source
+review of the SVE catalogue and Monitoring portal provided no confirmed
+server-to-server workbook contract. [SVE product catalogue](https://sve.vn/danh-sach-san-pham/) ·
+[SVE Monitoring](https://monitoring.sve.vn/dist/).
+
+The signed-in SEMS+ reference showed the station dashboard, device and alarm tabs.
+The dashboard grouped power, energy and a heatmap, and displayed extrema next to
+its power chart. The authorized SVE portal showed its plant inventory. SolarOne
+uses these workflows as a reference for its own station history layout.
+
+The shared chart response derives extrema indices and the number of non-null
+observations after validating and rechecking the original device and query. Ties
+point to the first received timestamp. Values and units remain on the original
+series grid. The SVE operation catalogue can supply per-port or phase channels
+when they are present. GoodWe catalogue channels remain governed by the model
+and region under review. None of the derived statistics establish grid direction,
+station-wide allocation or commissioning. [GoodWe SEMS+](https://semsplus.goodwe.com/) ·
+[SVE Monitoring](https://monitoring.sve.vn/dist/).
+
+SolarOne can generate an XLSX with one worksheet per selected inverter from the
+current filtered result. Raw observations keep their source times and zero
+values. Statistical reports keep source calendar dates. Missing observations are
+blank. This is a SolarOne artifact, generated without another vendor request.
+The SVE original download contract for a server integration remains open.
+
+## SVE operation grid and reported mode · 20 November 2026
+
+The reviewed SVE Chart data uses its native five-minute power and SOC grid.
+The adapter exposes that data through the existing operation-report interface
+at the five-minute interval only. Native timestamps, gaps, signed values and
+zeros are preserved. Mixed plant or timezone batches are rejected.
+
+In the reviewed Chart client, `getHybridFlowgraph` returns a separate
+`hybridWorkMode` field. The client dictionary identifies 0 as self-consumption,
+1 as feed-in priority, 2 as time-based control, 3 as backup and 4 as battery
+discharge. The adapter accepts those values only and exposes an explicit,
+device-scoped reported-mode read. The packed `Mode` status and
+Information's `Operatingmode` represent separate fields. This reader
+has receipt time and leaves source time unknown. Remote-setting permissions
+and physical application evidence remain open. [SVE Monitoring](https://monitoring.sve.vn/dist/) · [SVE manuals](https://sve.vn/tai-lieu/).
+
+Live SolarOne verification on 20 November used one authorized SVE plant
+and one HB-SVE 1P/6K Plus inverter. The operation table preserved the
+00:03 and 00:08 points from the vendor calendar. The mode read showed
+self-consumption. Battery inspection displayed SOC and separate charging
+and discharging power, including a vendor-reported zero. This verifies the
+read paths for that connection. Broader model and permission coverage is pending.
+
+## SVE inverter ports and overview · 20 November 2026
+
+The SVE Device Information frontend formats `loadCurrpac`, `epsCurrpac` and
+`gridCurrpac` as phase power in watts. The adapter sums complete vectors,
+keeps load and backup load separate and exposes the net magnitude of grid
+power. `SOC`, `toPbat` and `fromPbat` are readings for battery 1. Charge
+and discharge need an unambiguous pair for a net value. Information can
+supply values without a source timestamp. The shared report keeps them
+within the device receipt window and omits direction animation when the
+source timestamp is unavailable. GroupList provides inverter status counts
+with its own receipt window. [SVE Monitoring](https://monitoring.sve.vn/dist/).
+
+The authorized HB-SVE 1P/6K Plus in the VN Monitoring account produced a
+successful collection at 11:35 ICT with PV input, load power, backup load
+power, grid magnitude and all three battery 1 fields. The plant daily report
+had generation, consumption, grid import, grid export, charge and discharge.
+Those checks used field presence from the normal controller collection.
+SolarOne keeps the plant header's three counters and fills the other daily
+fields from the vendor bucket for the same date on a single-inverter plant.
+The Overview and Data views reuse the guarded device chart catalogue and
+query when they show device-scoped Power & SOC.
+
+Per-edge source/destination data, upstream measurement time for Information,
+multi-inverter metering, third-party Remote Setting permissions and physical
+application remain open. [SVE integration plan](sve-monitoring-integration-plan-vi.md).
+
+## SEMS+ HK live directions and plant controls · 19 November 2026
+
+The authorized SEMS+ station opened **Thêm**, which showed an existing
+equipment control drawer with energy management, general settings and installation
+tools. The station alarm tab offered occurrence/recovery filters under the same
+plant. The parallel topology drawer listed a logger and linked inverters with
+power and SOC. These screens were inspected in read mode.
+
+The normal HK station flow response included a `flows` map. In the observed
+night sample `pBat` and `pGrid` each listed `pConsum` as their target. The PV
+value was zero. SolarOne maps known ports in the already collected response to
+optional, time-bound links. The displayed node readings come from the same
+response. The manufacturer did not supply watts for each link or establish
+as-built wiring in this response. A PV-to-battery link was tested in fixtures.
+[SolarOne source registration](evidence/source-registry.json) ·
+[GoodWe SEMS+](https://semsplus.goodwe.com/).
+
+For SVE the authorized device flow response contained scalar device-port fields
+but neither an explicit edge list nor measurement time. Its Information response
+already supplied reviewed PV input watts. SolarOne exposes that PV reading on the
+selected inverter, expires it with the receipt and keeps independent plant
+and inverter scopes. See [SVE read evidence](evidence/sve-read-review-2026-11-12.md).
+
+## SVE native monthly inverter workbook · 19 November 2026
+
+The authorized SVE Monitoring session downloaded a valid XLSX from Device →
+Chart → Month → Download for one HB-SVE 1P/6K Plus. Its data sheet lists
+calendar days with `Date` and `E-Today(KWH)`. The source includes zero
+placeholders after the current date. The total for the 18 closed November days
+matched the SolarOne station report for the same single-inverter plant.
+The workbook is retained in the browser's normal downloads. Customer
+identifiers, its payload and the generated download URL are absent from source
+control.
+
+The public Chart module identifies distinct device Excel actions by period.
+The browser portal verified one monthly download under the account's own
+permissions. A documented server-to-server download contract, expiry and
+cross-account authorization remain unverified. SolarOne offers a link to the
+official portal from the single SVE inverter's statistical report.
+[Source registry](evidence/source-registry.json) · [SVE plan](sve-monitoring-integration-plan-vi.md).
+
+## SVE allocation source check · 19 November 2026
+
+The public Monitoring client maps monthly records into the allocation chart
+after converting null fields to zero and truncating values to integers. The
+mapping branches by device type and derives some paths from plant and inverter
+totals. The monthly XLSX supplies generation. A directional allocation in
+SolarOne needs the original edge, its unit, calendar interval and the meter
+boundary, plus a reading with independent provenance for the same scope.
+Recorded zero can be shown for such an edge when the source explicitly reports
+it. A missing edge stays unknown. [SVE integration plan](sve-monitoring-integration-plan-vi.md).
+
+## Closed station energy periods · 28 November 2026
+
+SolarOne uses the audited HK station statistics reader with daily dimension
+and explicit inclusive day bounds. SVE uses the monthly version3 device reader
+already used by the station collector and monthly device charts. A week that
+crosses a month boundary reads both months and keeps the requested calendar
+days only. Multiple SVE inverters contribute independent PV production;
+load, grid and battery fields remain unavailable at that aggregation level.
+The application uses the native source timezone and guards the discovered
+station and binding scope throughout the explicit read. This extension was
+verified with isolated adapter and API fixtures. Live comparison for a closed
+period is pending. [SEMS+ web user manual](https://latam.goodwe.com/Ftp/EN/Downloads/User%20Manual/GW_SEMS-PLUS-WEB_User-Manual-EN.pdf) ·
+[SVE read evidence](#sve-station-calendar-energy--18-november-2026).
+
+## SVE station calendar energy · 18 November 2026
+
+The station collector and the monthly device chart use the same SVE version3
+monthly rows. The authorized single-inverter station and device agreed for
+generation, consumption, grid import and grid export across 18 dates. Export
+was an explicit zero. The device chart also reported separate charge and
+discharge totals for both battery ports, including a reported zero for port 2.
+
+SolarOne sums a metric through the query date only when each elapsed date has
+that metric. At a single-inverter station, battery daily totals require both
+reported ports for the direction in question. A missing second port is
+unknown. At multi-inverter stations, independent PV production may be added
+across inverters. Shared battery, load and grid-meter counters stay out of the
+station daily sum pending a verified meter topology. The station header retains
+its native plant-level daily counters. The calendar date is independent of the
+directory clock that describes measurement freshness.
+
+The observed native pie chart derives some flows from independent values and
+truncates selected numeric inputs. Full allocation remains open until each
+source/destination edge and its boundary can be verified. [SVE evidence and
+integration plan](sve-monitoring-integration-plan-vi.md).
+
+## SVE annual charts and current alarms · 18 November 2026
+
+The authorized Monitoring device chart used the non-version3
+`yearProductionAndConsumptionArea` with a four-digit calendar year. The
+response had numbered months 1 to 12 and kWh series. SolarOne retains buckets
+through the current month, keeps unreported values empty and omits future
+placeholders. The native device chart and SolarOne were checked for the
+HB-SVE 1P/6K Plus in UTC+07:00. [Native chart client](https://monitoring.sve.vn/dist/p__DeviceCharts__index.b8c5afbc.async.js).
+
+The Current Alerts view calls `getPvierrorRealtime` with the selected inverter.
+A live response held an inverter event with code 50. The native table named it
+D3-Low battery. A later live response explicitly returned `data: null` and the
+refreshed portal displayed No data. The connector accepts this explicit empty
+envelope and requires a matching device on each listed row. It retains the
+reported calendar time and a separate SolarOne receipt. An omitted envelope
+is invalid. [Native alarm client](https://monitoring.sve.vn/dist/p__DeviceCurrentAlarm__index.ee3204cc.async.js).
+
+SHA-256 of the chart asset is `21029025c2a829d93d9f3199ec6b5e43c545324825ca399cd5d7527d11e7c112`.
+SHA-256 of the alarm asset is `6d4622551cefc442e36229b1ebef325ee19a97619e530cf31b03890d9a99a0ab`.
+The public chart reconstructs some allocation edges from totals and mode bits.
+Direct site-level edge semantics, including hybrid inputs and multi-inverter
+boundary accounting, remain open.
+
+## SVE unit and hybrid-channel correction · 12 November 2026
+
+Compared the authorized native Device Chart/Information screens and their ordinary
+read responses with SolarOne. `InverterDetail.EToday/ETotal` are **Wh**, while
+`InverterDetailInfoNewone.EToday/ETotal` are **kWh**. The native header formats the
+former as Wh with metric prefixes. Earlier assumptions that both reads used kWh
+were incorrect and are superseded. Native scalar values remain untouched; only
+the shared device report converts header Wh to kWh. Same-instant disagreements
+still suppress the conflicting summary counter.
+
+The hybrid Information component reads MPPT V/A/kW arrays from `data`, whereas
+the alternate product view uses `ACDCInfo`. Both explicit containers now decode
+only reviewed electrical arrays and retain their original paths. The MPPT chart
+queries only the discovered channel count. InfoNewone has no `DataTime` in the
+observed hybrid response. SolarOne preserves that absence. Display-only summaries
+may show reviewed native PV/temperature values while their receipt is current;
+they do not supply an AC measurement, source clock or control authority.
+
+Source: [SVE Monitoring](https://monitoring.sve.vn/dist/), native Device Chart and
+Information, and the already pinned DeviceInfo public client chunk. No raw
+customer response, account identifier, browser token or credential is retained in
+this note. See [sanitized QA evidence](evidence/sve-read-review-2026-11-12.md).
+
+## SVE Monitoring · 11 November 2026
+
+Read the authorized Monitoring portal across plant/device lists, settings forms,
+charts, information/BMS, logs/current alarms, temperature analysis, map and account
+settings/manual. Native Remote Setting is present for HB-SVE 1P/6K Plus. Observed
+shadow reads and public client declarations identify cloud parameter services.
+Third-party auth, quotas, safe write payload and device-applied readback remain
+open. No physical SVE setter was submitted.
+
+The manufacturer document centre links a 27-page installation guide and 2-page
+datasheet. These identify model communications and wiring. Inspected the exact
+before_project EVCC Senergy hybrid template and matched its SHA to upstream
+commit 879639555808d6b001617f3d7403f9560087daa1. It provides RS485 read and
+multi-step battery-control reference for its listed products. Compatibility with
+this SVE hardware and firmware needs manufacturer confirmation. SVE has no
+implemented adapter in SolarOne yet.
+
+Four source records are synchronized in reviewed/packaged registries. The
+[screen inventory and interface plan](sve-monitoring-integration-plan-vi.md)
+records visible actions, source-only routes, data gaps and acceptance steps.
+
+## GW78 SEMS+ HK read contracts · 11 November 2026
+
+Observed the native station list, alarm recovery filter and exact-serial
+inverter wiring lookup. All three were then exercised on SolarOne with the
+authorized account. A single-station native QA report supplied a completed
+XLSX and a saved-report record. SolarOne now lists exact single-station
+records and links files on the observed HK storage host. The native create,
+save and regenerate calls are documented as research. Only the record reader
+and file links are implemented in SolarOne. The shared plugin documentation
+also opens the native user manual from service and equipment screens.
+See the [sanitized evidence](evidence/goodwe-hk-reads-2026-11-11.md).
+
+## GW77 SEMS+ alarm detail and event chart · 11 November 2026
+
+Two alarm rows were checked against the authenticated SEMS+ detail. The HK
+event curve uses a scoped read and vendor calendar labels. No raw identifier
+or customer payload is included in the evidence note.
+[Observed contract and limits](evidence/goodwe-alarm-event-2026-11-11.md).
+
+## GW75 SEMS+ operation reports · 11 November 2026
+
+The public report caller and the authenticated HK inverter report agree on the
+read route, calendar bounds, target shape and minute selector. Two inverters
+returned separate rows and a 1,440-column day grid. Known units and source
+identities are validated before the UI consumes the normalized report.
+[Observation and source digests](evidence/goodwe-gw75-operation-report-2026-11-11.md)
+
+## GW62 SEMS+ control caller · 10 November 2026
+
+The current public browser assets preserve separate requested and cached reads.
+The numeric setter supplies waitingForDevice and virtualSn. The UI renders the
+submitted values after the HTTP call. This observation does not establish
+device acquisition or terminal application semantics for the current account.
+The authenticated SolarOne read and its limits are recorded separately.
+[GW62 evidence](evidence/goodwe-gw62-live-read-2026-11-10.md)
+
+## GW61 native routing correction — 29 October 2026
+
+The authorized-pages record now states exact equality, not field-name inference:
+on native BAT_SYS navigation, deviceSn is the virtual child and batterySn is the
+parent inverter. MENU/CACHE use that parent plus the advertised battery index.
+The initially delegated child-wire patch was wrong; native409/menu_root exposed
+it and the corrected hardening retains selector/route/transport checks around
+the parent wire. No production command or acquired-read producer follows.
+[GW61 implementation/correction record](evidence/goodwe-gw61-integration-2026-10-28.md).
+The registry remains90entries; source observations are not physical acceptance.
+
+## GW60 native follow-through: observed contracts, 28 October
+
+The supported Codex IAB session recovered. Authorized native observations now
+qualify a selected-device alarm page and historical callback correlations; the
+prior public-consumer inspection did not establish their absence from replies.
+`req` is a JSON string, `resp`/`callbackReq` are objects in the inspected rows.
+Shared display-version and explicit warranty lookup were also compared with the
+native information panel. Registry entry
+`GOODWE_SEMSPLUS_AUTHORIZED_PAGES_20261028` records scope/limits without private
+payloads; both registries contain90entries. See the
+[control correction](evidence/goodwe-cloud-control-delta-2026-10-28.md#follow-through-addendum-28-october-2026)
+and [alarm contract](evidence/vendor-alarm-interface-plan-2026-10-28.md#follow-through-addendum-28-october-2026).
+These observations support bounded read integration, not new physical acceptance,
+current-dispatch correlation or independently acquired configuration.
+
+## 28 October — GW60 action audit and explicit warranty reader
+
+[Action map](semsplus-feature-gap-audit-2026-10-28.md) indexes336 actions in14groups,
+using current official WebV1.2/AppV1.6 manuals and inert public client inspection.
+Unindexed conditional appendix fields, role/region variants and actual submission
+outcomes stay open. This count is neither exhaustive parity nor acceptance.
+89reviewed/packaged registry entries now include the two complete manual pins and
+the public warranty helper. Independent DeviceWarrantyReader projection exposes
+only bounded period ordinals and unambiguous ISO calendar dates; raw aliases,
+epoch guesses, PDF URLs and control eligibility are excluded. It is an explicit
+scoped metadata read, not background retention or warranty coverage certification.
+The existing configuration catalogue now retains only already-reviewed semantic
+entries; no new vendor request or write mapping is derived from that list.
+
+[Cloud delta](evidence/goodwe-cloud-control-delta-2026-10-28.md) distinguishes user
+activity logs from device command results. Public manuals/client/maintainer code
+still do not establish the missing uncached acquisition or correlated terminal
+result. No actual setter, new hardware acceptance, source transplant or account
+permission change was made by this research. Verification of the current code is
+recorded separately at the current checkpoint; do not reuse older suite counts.
+
+## 25 October — GW49 exact V3 TOU switch
+
+[Contract, reuse and verification](evidence/goodwe-tou-control-forms-status-2026-10-25.md).
+86reviewed/packaged records. Public official mode asset refetched with unchanged
+SHA256; exact named TOUModeEnable switch is distinct from a full work-mode or TOU
+schedule change. Candidate compiler, explicit form and status dial are implemented;
+fullBE3887 and later affected85BE/123UI passed; fullUI654pass/11fail has57affected corrections, not a retroactive full-pass claim. Production definitions remain
+empty; no cloud application-result or fresh-configuration claim is added.
+Official DONGLE subordinate-tree caller and endpoint are also independently
+mapped through existing discovery/relationship interfaces; DATA_LOGGER alias or
+same-station membership is not substituted. Exact asset hashes are in the receipt.
+
+## 25 October — GW48 configured modes and target distinctions
+
+[Exact source/reuse/interface receipt](evidence/goodwe-mode-hierarchy-exports-2026-10-25.md).
+84reviewed/packaged records. Official V3 scheme/visible-mode/named read mapped
+independently; Backup grid-charge settings, actual operating state, TOU enable/
+slot calendar/power and remote-target identity stay distinct. No source transplant,
+virtual-target/port inference, default missing values or hardware acceptance.
+
+## 25 October — GW47 named current-mode contract
+
+[Source pins and receipt](evidence/goodwe-operating-mode-tasks-2026-10-25.md).
+83reviewed/packaged records. Official named INVCurrentWorkMode read and its enum
+are distinct from firmware get-work-mode, HEMS mode, configured switches and
+optimistic setter echoes. New optional common read/display only; no hardware
+acceptance, source transplant or duplicate client.
+
+# GW-44 — 25 October native UI observation
+
+[Function audit and limits](evidence/sems-function-comparison-2026-10-25.md) maps all six visible SEMS+ root menus and three Analysis entries to shared owners. Registry `GOODWE_UI_SURFACES_20261025` records authorized read-only UI evidence, not protocol/control authority or a copied public bundle. Independent comparison uses existing qualified DTOs; no new source fork/dependency/profile or physical command. The dynamic authenticated page is not archived; its hash is UNKNOWN. [77 supplied-reference digests](evidence/mock-reference-digests-2026-10-25.md) contain no customer readings.
+
+> **Historical snapshot — superseded for current implementation.** See [23 September adapter audit](vendor-adapter-audit-2026-09-23.md) and [26-screen coverage](mockup-coverage.md). Counts and completion claims below describe an older state; they are not current acceptance. Current registries are synchronized; historical counts below are not current acceptance.
 
 # Vendor source audit
+
+## 25 October — GW46 related equipment
+
+[Official asset pin, common contract and verification](evidence/goodwe-related-equipment-2026-10-25.md).
+Explicit parent/child/no/nested relations now survive complete shared discovery;
+duplicate/cyclic/cross-scope links fail closed. Own soc/% and pBat/kW display
+values remain independent of unitless discovery values, station aggregates and
+parent receipts. No direction, electrical topology, control batIndex or write
+authority is inferred.82 source records are synchronized; actual native QA and
+open control/fresh acquisition boundaries remain in the receipt.
+
+## 25 October — GW45 tariff observations and result-proof review
+
+[Exact source/contract/reuse receipt](evidence/goodwe-tariff-panels-2026-10-25.md)
+pins the official PriceChart/request assets and current maintainer client. The
+new independent reader consumes each buy/sell currency/timestamp/price; no
+forecast replication, tariff write, billing or control acceptance. One explicit
+authorized live read returned VND/kWh curves, shown with independently timed
+SOC/power through the shared interface. The new SDK's README confirmation claim
+does not supply per-step receipt/fresh acquisition proof in the inspected code;
+its auth write replay is not adopted. Registry source and packaged copy now
+contain the same81 entries. Whole-device/control/pixel acceptance stays open.
+The receipt later expired as designed; a second explicit read verified refresh,
+with no automatic tariff polling or cooldown reset.
+
+## GW-43 — 24 October 2026, parameter integrity and shared presentation
+
+The current primary parameter getter and pinned SEMS HA implementation were
+reopened at their actual consumers. `resultValues[sn]` remains authoritative;
+companion inner data is neither merged nor required to match. The complete menu
+now rejects reused function identities for the supported whole-address numeric
+projection, including collisions with unknown/action/indexed rows. Bounds,
+per-group maps, missing-versus-zero and scope checks remain in place.
+[Parameter source pins and synthetic counterexample](evidence/goodwe-parameter-integrity-2026-10-24.md).
+Local ioBroker/pygoodwe monitoring clients were inspected but do not implement
+this parameter contract. No new upstream runtime/source transplant/dependency or
+hardware capability was introduced. The original equipment illustration/dial,
+shared control task card, allowlisted metadata drawer and incident projection
+are independent shared-interface work, not copied SEMS+ artwork or proprietary
+code. [Implementation and verification journal](evidence/goodwe-detail-alarm-hierarchy-2026-10-24.md)
+keeps software evidence separate from commissioned physical acceptance.
+
+## GW-42 — 24 October 2026, control and UI boundaries
+
+Current stable/prerelease SEMS implementations and pinned goodwe0.4.10 were
+reviewed at executable function/fixture boundaries, including actual result
+loss, protocol correlation and cancellation behavior. Main independently added
+shared synchronous dispatch receipts, late freshness/type-safe reconciliation
+and corrected UDP API/startup/poller defaults. No proprietary code/new dependency
+or unverified GoodWe receipt producer was installed. Bounded live requested
+responses preserved device/address structure but exposed no acquisition clock or
+command-result proof. Native reported names now label existing exact targets.
+Operational prose moves to closed details/shared Help policy, per user direction.
+[Integration receipt](evidence/goodwe-control-integration-2026-10-24.md) distinguishes
+implemented code/tests from live-read findings and remaining physical acceptance.
+
+## GW-41 — 24 October 2026, root cause identified and corrected
+
+The current official request wrapper preserves error codes and has explicit
+sign-in branches. Shared safe diagnostics recovered actual HTTP200/P0214 during
+the history request. The official public translation metadata/CDN dictionary
+defines P0214 as Missing Parameter; the source caller's timespan was missing
+from SolarOne's builder. Independent scoped correction uses reported station
+metadata, never a local-timezone default or guessed endpoint. Two live first
+pages returned15/129 and15/163. This supersedes the earlier unqualified rejection
+wording, not source-time/result/hardware acceptance. Public source and dictionary
+pins, isolated tests and remaining gates are in the
+[receipt](evidence/goodwe-failure-diagnostics-2026-10-24.md).
+No proprietary code or full translation dictionary copied into production.
+
+## GW-40 — 23–24 October 2026, bounded implementation verified
+
+Current public operation-log caller now establishes plant/device EQ filters and
+dataList/total consumer, not merely an endpoint helper. Independent bounded read
+integration is implemented behind an optional shared interface; operator identity
+is omitted and no order/result success is inferred. Fresh configuration timestamp
+and stable command correlation remain absent from the inspected consumers.
+[Primary pins and limits](evidence/goodwe-operation-history-2026-10-23.md).
+Scoped467 backend tests, full405 browser tests before final visual polish and
+post-polish62 affected browser tests passed; overlapping receipts are not
+additive. No proprietary code copied, new dependency or hardware write.
+An actual first-page read was rejected by GoodWe; this is neither a live-page
+acceptance nor proof of the precise account/parameter cause. No retry/fallback
+after that classified rejection. Result/source-time gates remain open.
+
+## GW-39 — 23 October 2026
+
+Shared report export reuses the existing controller StationReport projection and
+SolarOne CSV/workbook/HTML writer, not another upstream database/controller.
+No new dependency or proprietary source copied. Explicit requested battery read
+returned2/2 groups but0 end-charge SOC outside declared[1,100]% and no device
+measurement clock. Current official asset pins remain unchanged; generic log
+helper presence is still not a result contract. [Receipt](evidence/goodwe-continuation-2026-10-23.md)
+distinguishes actual vendor exports/read UI from unaccepted physical control.
+
+## CTL-38 — 23 October 2026
+
+Pinned MIT SEMS setter and authorized Predbat service/hash handling were reopened.
+Neither service acceptance nor a non-null envelope establishes delivery/result
+or fresh configuration for SEMS. Current official entry/station-detail assets
+were inspected and SHA256-pinned in the [receipt](evidence/dispatch-boundary-2026-10-23.md);
+the old remote-client asset returned404, not fresh corroboration. The public
+operator-log helper alone is not a result-correlation schema. New task-local
+dispatch knowledge and shared journal catalogue wiring are independent engine/UI
+work, not copied vendor code, commissioned profiles or a new write permission.
+
+## DATA-37 — 23 October 2026
+
+Shared vendor-on-demand policy/cache uses the existing optional history reader,
+not a vendor/serial fork. Reopened Predbat database-manager/engine source; its
+retained state/history recorder would contradict this requested no-mirroring
+mode, so no new third-party source was copied. Existing adoption pins unchanged.
+One actual21 October curve read was temporary after scoped cleanup; no control
+or canonical analytics acceptance. [Receipt](evidence/vendor-on-demand-2026-10-23.md).
+
+## GW-36 — 23 October 2026
+
+Reconfirmed the official HK metadata/curve request construction in current assets
+semsV2.5e067317.js and index.module.6ad0f92a.js; suffixes are identifiers, not a
+retained byte hash. Existing unit/sign/phase schema evidence is unchanged.
+Shared StationHistoryReader and explicit one-day UI/API independently implemented
+from that contract, no proprietary code copied. One authorized22 October curve
+read succeeded; archive storage was refused by its existing backpressure guard,
+so no durable-history or control acceptance. [Receipt](evidence/station-history-fetch-2026-10-23.md).
+
+## GW-35 / REUSE-23 — 23 October 2026
+
+> Historical internal evaluation. Public packages exclude the local Predbat copy
+> and use SolarOne's independent tracker. [Current notices](../THIRD_PARTY_NOTICES.md).
+
+The whole authorized collection was scanned:30 projects/24,226 files,
+43 selected source pins and33 license hashes match. Concrete module/transport
+and dependency assessments are linked from the [adoption receipt](evidence/before-project-adoption-2026-10-23.md).
+Adopted byte-identical Predbat ControlLedger plus its original license under the
+user-reported purchased rights; a shared-engine wrapper observes only VERIFIED
+fresh readback and later same-binding changes. Adapted MIT EMHASS first-slot
+forecast feedback behind the existing advisory forecast API/EMS form. Registry
+IDs PREDBAT_CONTROL_LEDGER_FORK_20261023 and EMHASS_FORECAST_FEEDBACK_20261023
+record exact origin/hash and limits in both synchronized registries. No upstream
+HA/OSGi controller lifecycle or physical writes imported. GoodWe0.4.10 decoder
+was exercised through the existing local adapter using synthetic read frames.
+
+Corrected old esp-eybond-collector license label to MPL-2.0. ioBroker's inspected
+source also includes SEMS+, not only Classic; that does not supply a durable
+command-result/fresh-readback contract. EMHASS's full numerical stack and
+OpenEMS's scheduler/tree allocator remain concrete extraction candidates, not
+integrated runtimes. Final2882 BE/125 unique scoped UI passed; these are software
+receipts, not commissioning of new model/firmware or whole GoodWe acceptance.
+
+## CTL-34 follow-up — 19 October 2026
+
+Re-read the authorized Predbat feedback/value-write implementation; refresh,
+retry/coercion and HA sensor writes remain distinct from device acceptance.
+Shared configuration invocation/reconciliation corrected independently; no new
+upstream code, dependency or vendor mapping copied. Focused public GoodWe/SEMS
+result searches yielded no indexed match, not proof of absence. Existing source
+IDs/pins unchanged. [Evidence](evidence/configuration-read-contract-2026-10-19.md).
+
+## CTL-33 follow-up — 19 October 2026
+
+GW59/27October adds a scoped native catalogue/cache observation of upper,
+on-grid-lower and off-grid-lower SOC. Three read-only shared numeric kinds and
+unresolved linked-bound metadata extend inspection, not control. RangeType2
+and an outer interval are insufficient for a reviewed writable limit. Addresses
+and IDs remain discovered; no customer values or per-serial mapping ship.
+See [SOC observations](evidence/goodwe-soc-observations-2026-10-27.md).
+
+Existing `GOODWE_SEMSPLUS_SETTINGS_CLIENT_20261016` information reader was
+observed against two authorized inverters; model/version data returned. Shared
+last-read storage/display is independent of commissioned identity, scoped to
+integration/binding/site context. No raw customer data retained in evidence,
+new third-party source copied, or hardware-control acceptance inferred.
+See [reported identity](evidence/reported-device-identity-2026-10-19.md).
+
+## CTL-32 — bounded feedback reuse, 19 October 2026
+
+Predbat `_poll_after_write` from the authorized before_project copy informed
+the shared async bounded readback wait. Per-file SHA256, author notice,
+user-reported purchased entitlement and exact non-reused behaviors are recorded
+in [evidence](evidence/control-feedback-wait-2026-10-19.md) and both registries
+under PREDBAT_FEEDBACK_REUSE_20261019. Independent implementation; no upstream
+runtime, retries or entity-only success imported. GoodWe production order and
+fresh configuration contracts remain incomplete; no hardware writes made.
+
+## CTL-31 — compiler and full legacy reuse, 19 October 2026
+
+Pinned MIT sems_api.py was rechecked for separate end-charge SOC / charge-power
+setter log keys. Independent numeric compiler uses explicit reviewed wire maps;
+none ship for production. Definition digest includes adapter map digest and the
+generic registry verifies active accepted identity/definition before compile.
+No model, address, safe operating bound, order ID or freshness inferred.
+[Evidence](evidence/goodwe-numeric-compiler-2026-10-19.md).
+
+Local Predbat, GoodWe library and HA Solarman control paths were inspected;
+[per-project findings](legacy-project-audit.md) distinguish real local writes,
+HA service orchestration and SolarOne's current sensor-only HA bridge. The user
+states purchased Predbat usage rights and authorizes reuse for SolarOne. This
+supersedes the earlier public-license-only exclusion; retain attribution and
+do not invent resale terms. Historical tables labelling a mixed Predbat/MIT
+source row as MIT do **not** relicense Predbat. No Predbat code copied in CTL-31.
+AGENTS now requires appropriate reuse of the whole collection, GoodWe first.
+
+## CTL-30 — guarded SEMS+ dispatch, 19 October 2026
+
+Rechecked official index.2fc714af.js setter and pinned MIT sems_api.py
+72c06c72caf0600272ca2ac17db6474af60d59ae. Both expose sn, plantId,
+deviceName, addressMap, addrFuncMap, controlItemLogs and waitingForDevice.
+Official UI echoes requested values after success; neither inspected source
+establishes a durable command result or fresh readback. Independently implemented
+one numeric whole-address request behind required engine guard, discovered
+scope, auth/budget/lock revalidation and no retry. Virtual/bit/action/multi-write
+payloads stay rejected. Even a success envelope yields outcome-unknown, not an
+invented order ID. No production compiler mapping or new capability. Details:
+[dispatch evidence](evidence/goodwe-dispatch-2026-10-19.md). before_project
+ioBroker copy does not supply this missing result contract; no unrelated source
+or customer payload copied. User authority is present, engineering remains open.
+
+## CTL-28 — original legacy source accessible, 18 October 2026
+
+Downloads/before_project is now readable. All 30 project directories were
+listed; goodwe-master MIT license, connect/discovery, ET/ES/DT settings, mode
+sequences and protocol lifecycle were inspected. Local ET file SHA256
+`02d64f46e238b29559acb5978e02bb16e07c2b596e2e261969ad7b9d2047e2dc`
+matches upstream goodwe v0.4.10, revision
+`66dfcdd9cd947bfd799f2bddb40b4e05ba9db6f6`. No inference that all 30 projects
+were fully audited anew or integrated. No copyleft/unclear-license source copied.
+
+The old translator incorrectly assigned ET battery voltage addresses to mode
+and export; the offline helper confused SoC protection with a threshold,
+truncated export values into a 16-bit frame, and omitted mode-change sequences.
+Withdrawn compilers now fail explicitly without packets. A caller's `unlocked`
+boolean does not establish applicability. The core engine and cloud gates are
+unchanged. Shared local adapter reuse is being repaired with fixture tests;
+no physical write or LAN acceptance is claimed. See
+[CTL-28 evidence](evidence/goodwe-legacy-reuse-2026-10-18.md).
+
+Public checks: [maintainer ET source](https://github.com/marcelblijleven/goodwe/blob/66dfcdd9cd947bfd799f2bddb40b4e05ba9db6f6/goodwe/et.py),
+[maintainer releases](https://github.com/marcelblijleven/goodwe/tags),
+[manufacturer Modbus connection requirements](https://community.goodwe.com/resources/goodwe/2021-07-1392020.pdf).
+The 2021 manufacturer guide establishes transport prerequisites, not a current
+SEMS+ write contract. Local LAN read reuse cannot complete cloud control.
+
+## CTL-26 metadata / CTL-27 scope correction — 18 October
+
+Optional model/firmware reader uses two bounded GETs observed in the public
+client. Returns vendor observations separately from accepted DeviceIdentity;
+no persistence, guessed firmware component names or promotion. Affected backend
+and UI fixtures passed in CTL-27; no live metadata receipt this slice.
+Earlier catalogue-unverified statements are historical: live catalogue 6/6
+and 7/7 and battery requested reads 2/2 each were previously observed. These
+do not prove source time, accepted profile or physical control.
+
+## SEMS+ requested parameter read versus write echo — CTL-22, 16 October
+
+Re-fetched official `index.2fc714af.js` and `index.module.1256c523.js`; hashes
+unchanged from CTL-21. Explicit `getDeviceFunctionParameters` takes sn,
+addresses, bitAddresses and addrFuncMap; the caller consumes resultValues[sn].
+The parameter write path uses waitingForDevice=true, then updates client state
+from the requested addressMap/bitAddresses. That UI success/echo does not prove
+fresh readback, source time or a durable order. No invented order endpoint/ID.
+Pinned upstream MIT setDeviceFunctionParameters treats a non-null response as
+success and has renewal/retry behavior; those are not adopted as engine proof.
+Independent optional requested-read interface is now implemented without cache
+fallback, with distinct provenance and no control eligibility. Only known
+numeric, whole-address battery settings are queried; indexed/bit/unknown fields
+are not guessed. [Implementation and receipts](evidence/requested-settings-read-2026-10-16.md).
+
+## SEMS+ separate inverter catalogue — 16 October 2026, CTL-21
+
+Supersedes CTL-20's statement that the additional read routes are not enabled.
+The pinned official client resolves INVERTER to menuCode 0 (battery settings use
+1), resolves remote SN, lists tabs and reads advertised menuIds. New enum asset
+`index.module.1256c523.js` SHA256 is
+`64fe63316c7a98d00d5e02527956aab83a18133d07771b156a0fcb8e9e0a9e14`.
+Existing index.8033c0b5.js/index.2fc714af.js hashes re-fetched unchanged.
+Optional shared ConfigurationCatalogueReader now implements bounded catalogue
+reads only: same SN required, explicit visible integer 0, no quick-access tab,
+no parameter values/cache calls or write permission. General-functions is kept
+as a catalogue category, whereas the vendor More-tabs view presents it separately.
+Unverified category names remain generic, not guessed grid/battery settings.
+Official OpenAPI and manufacturer protocol references plus the pinned maintainer
+project were checked; neither establishes fresh SEMS+ command readback here.
+Live battery inspection succeeded; live new catalogue remains unverified.
+See [contract, test receipts and limits](evidence/inverter-settings-catalogue-2026-10-16.md).
+
+## SEMS+ inspection scope and partial outcomes — 16 October 2026, CTL-20
+
+Existing pinned public-client hashes were re-fetched unchanged. Inspection shows
+full tabs use getAllDeviceFunctionTabs, advertised menuId and get-related-sn,
+not the battery GENERAL_FUNCTIONS request. These additional routes were NOT
+enabled or used against customer devices. Identity applicability and complete
+configuration/readback remain open. Original upstream issue 262 documents a
+battery menu denial blocking setup; the shared inspector now isolates explicit
+business rejection by group, stops on rate limit/backoff and rejects integrity/
+auth/unknown failures. No protocol semantics or write permission inferred.
+See [scope and evidence](evidence/settings-partial-read-2026-10-16.md).
+
+## SEMS+ cache discrimination — 16 October 2026, CTL-17
+
+Re-fetch of the pinned official client `index.2fc714af.js` confirms that the cache
+consumer reads `resultValues[sn]` from the unwrapped response, not companion
+`data`. Authorized live inspection established that both fields coexist; safe
+structural comparisons disproved an exact query-echo hypothesis. Companion
+contents/meaning were not retained or promoted to configuration semantics.
+The parser now discriminates on the presence of `resultValues`, validates its
+exact serial map and numeric selected addresses, and ignores unused fields.
+There is no merge or legacy fallback when that authoritative map is malformed.
+Legacy `{sn,data}` applies only when `resultValues` is absent. Earlier blanket
+mixed-field rejection below is superseded. No fresh readback or write support.
+
+Further inspection of official `pageTracking.3f1c6075.js`, reducer
+`changeSingleResultAction`, establishes per-address arrays with `value`,
+`bitAddress` and `dataIndex`. SHA256:
+`f115eb9c5ba5161e7b6b312f35bfcac411419fdc3a2c452c92fd9c393174ed0c`.
+The independent reader supports one whole-address numeric row only; indexed/bit
+requests are not issued and ambiguous returned selections are rejected. Empty
+or null values stay unavailable. No list-first selection or scaling is guessed.
+
+## SEMS+ client contract correction — 16 October 2026
+
+18 October follow-up (CTL-24): re-fetched settings and pageTracking assets with
+unchanged hashes. For numeric control 3 the client converts range endpoints by
+gain, while its result reducer and display preserve returned values. No basis
+for dividing responses by gain a second time. Added bounded numeric intervals
+through the shared observation DTO, not capability limits; unsupported metadata
+stays unknown. See [declared-range evidence](evidence/settings-declared-ranges-2026-10-18.md).
+
+`GOODWE_SEMSPLUS_SETTINGS_CLIENT_20261016` supersedes the community-only selector
+and cache shape for the official client: request related devices with the actual
+parent type, flatten one explicit BATTERY_BANK layer, select only connected
+BAT_SYS/BATTERY_RACK entries and use their explicit `no`. `translateCode` is a
+label, not an identity requirement. Recursively inspect functions/children/
+relationFuncs with depth/count bounds; cache is `resultValues[sn]`. Legacy sn/data
+remains accepted only with exact identity, and mixed representations are rejected.
+Plain finite decimal strings are display-only numeric observations, not scaling
+or unit evidence. Cached values do not qualify as physical command readback.
+
+Assets index.8033c0b5.js and index.2fc714af.js were re-fetched and their hashes match
+the receipts in [16 October evidence](evidence/equipment-labels-2026-10-16.md).
+Proprietary client code was inspected, never executed/copied into the repository.
+Implementation and fixtures are independent. No write endpoint, wildcard profile,
+account privilege or physical acceptance is granted by these findings.
+
+## SEMS+ settings inspection — 15 October 2026
+
+`GOODWE_SEMSPLUS_SETTINGS_20261015`: public remote HEAD was pinned to
+`72c06c72caf0600272ca2ac17db6474af60d59ae`; MIT source, examples, tests and
+release notes were inspected without executing the upstream application.
+Related cabinet `no` selects the battery general-function menu. Menu IDs and
+addresses are device-returned metadata, not universal model constants. The
+cache API returns an SN and address-value map; it supplies no fresh device clock.
+The sample write response is only a success envelope, not a durable receipt or
+verified readback. Upstream automatic legacy fallback/retry was not adopted.
+
+`goodwe_settings.py` adapts only bounded reads into a separate vendor-neutral
+`ConfigurationInspection`, never the engine's `Configuration`. Numeric settings
+remain cache observations; unknown units stay unknown, duplicate addresses are
+not queried, unknown function identifiers do not leave the adapter. This is a
+community contract implementation, not exact model/firmware/account acceptance.
+Official readback/result semantics and physical safe-control acceptance stay open.
+
+## Device energy and status — 14 October 2026
+
+`GOODWE_SEMSPLUS_DEVICE_PERIOD_20261014` records official public-client inspection
+and a scoped authorized HK inverter read. Advertised daily energy kWh and native
+status intervals now pass through the optional shared device-chart interface.
+Public proprietary assets were inspected, not copied. Unknown codes/time gaps
+remain unknown; other regions, firmware applicability, longer historical coverage
+and physical controls are not accepted. See [contract and verification](evidence/goodwe-device-energy-2026-10-14.md).
+
+## Station timezone and minute history — 11 October 2026
+
+`GOODWE_SEMSPLUS_HK_HISTORY_20261010` records the scoped monitoring contract and
+[sanitized implementation evidence](evidence/goodwe-station-history-2026-10-11.md).
+The previous basic-info rejection was an incorrect request contract, not proof
+that station timezone was unavailable. The corrected POST with a stationId query
+returned explicit timezone metadata. It must not be assigned to device-native
+factors that still lack source clocks. No proprietary code/assets were copied;
+no device controls were commissioned or executed.
 
 ## Authorized hk SEMS+ read trial — 08 October 2026
 
@@ -37,6 +866,42 @@ Native device factors still have no established source clock. Flow timestamps ca
 be retroactively attached to them. `pAc` is not used as a PV fallback; no device summing,
 profit calculation, GOOD promotion or physical control. Month/year/live UI acceptance
 is recorded separately in the dated evidence, not inferred from these examples.
+
+## SEMS+ HK authentication rejection — 18 November 2026
+
+The authorized SolarOne connector received HTTP 200 and business code `100004`
+from cross-login, at authentication before plant discovery. Ordinary sign-in on
+the SEMS+ portal opened the plant list. SVE completed its own collection during
+the same interval. A single-account SolarOne connection check at 00:45 GMT+7
+held the collector lock and called the GoodWe adapter only. It reproduced the
+same status and code. Later HTTP/2 probing on the regional host confirmed the native classification
+`parameter_error`; the exact parameter was not isolated.
+
+The public [request wrapper](https://semsplus.goodwe.com/assets/js/requestSemsPlus.1b7e387a.js)
+(SHA-256 `c1e8ee0f00be1a33f2dabc0b0fe07f7023412832d261fef8bfec1b3e07d9ce77`)
+and [login call](https://semsplus.goodwe.com/assets/js/user.382e2359.js)
+(SHA-256 `4dfdff2ceb643177c4193413f885827437a51692721fec37032c9065164dadd1`)
+show the same-origin login call and client metadata. Scoped tests on the
+authorized HK account still returned `100004` with the earlier HTTP/1.1
+variants. HTTP/2 on the international portal with SolarOne client metadata
+and the portal's token envelope order authenticated successfully. The existing
+configured HK gateway remains the only gateway allowed for this account.
+
+The first authenticated station request received `C0602`. The login response
+included `uuid`, matching the identifier generated by the adapter and sent in
+the login header. Reusing that identifier in both the gateway headers and the
+session envelope restored station discovery. The implementation validates the
+session UUID against the client and generates new tracing identifiers locally.
+The account check in SolarOne passed at 08:45 GMT+7 for one plant, ten equipment
+entries and 98 sample fields. The scheduled collector also received five
+equipment responses within its configured batch. SVE collected separately.
+The outcome qualifies this HK read path. Exact device control, partner API
+access, other regions and the individual contribution of each login transport
+change remain outside the evidence. Values from the vendor session stay in RAM.
+
+SolarOne surfaces the observed code for SEMS+ authentication in the account
+table and explicit link/relink form. Unknown failures keep their generic
+categories. [Registry evidence](evidence/source-registry.json).
 
 ## SEMS+ experimental connector — 07 October 2026 (later implementation)
 
@@ -118,6 +983,8 @@ Baseline 2026-09-13. A/B/C/D là loại nguồn, không phải chứng nhận th
 ## DEYE_API_001
 
 Authentication re-review **2026-10-04**: read the official page's `account_token` / `get_access_token` schemas and data-center parameters. They specify App ID/App Secret plus account email/password; centers are `eu/am/india`. Implemented a server-managed application configuration and separate email/password account form using the existing adapter, without copying upstream code or adding dependencies. No refresh endpoint, browser-session scraping or multi-customer grant is inferred. App authorization for other customers, quota and exact-account live behavior remain unverified. Original snapshot date/hash below are unchanged; review notes are synchronized in both registries. Implementation and test evidence: [managed Deye connection](evidence/deye-managed-connection-2026-10-04.md).
+
+Configuration re-review **2026-11-28**: the dynamic read result takes the order ID and returns optional parameter fields. The published result schema does not specify an on-device acquisition timestamp or a guarantee that all merged settings were read on demand. SolarOne preserves returned settings for inspection and treats both the Cloud config endpoints and this dynamic response as unverified for command admission. Exact model, firmware and account readback evidence remain open.
 
 [Deye Open MCP Tool Documentation](https://developer.deyecloud.com/openmcp/docs/deye-open-mcp-tools.html)
 
@@ -1842,6 +2709,16 @@ Tuân thủ nghiêm ngặt quy tắc tại [AGENTS.md](../AGENTS.md):
 | implications | Implemented in `src/solar_fleet/adapters/bluesun_adapter.py`. Each branch routes through its specialized driver to avoid protocol collisions. |
 | open_questions | Compatibility of third-party BMS protocols (Pylontech/Growatt) when connected to Bluesun inverters. |
 
+## GOODWE_SEMSPLUS_DEVICE_CHART_20261013
+
+Official HK SEMS+ client `semsV2.d2084814.js`, `index.c4cc38dd.js` and
+`index.module.7fffb0c5.js` inspected 13 October 2026. Scoped authorized HK inverter
+read confirmed catalogue groups, local-clock xAxis, operation kW/% and 24 MPPT
+kW/V/A channels. Source ID is registered in both evidence registries. Independent
+interoperability implementation, no copied proprietary code/artwork. Optional
+vendor-neutral reader; no physical writes/canonical promotion. Firmware and other
+regions remain unaccepted. [Contract and verification](evidence/goodwe-device-chart-2026-10-13.md).
+
 ## HUAWEI_SMARTLOGGER_001
 
 [Huawei SmartLogger3000 Modbus Interface Definitions](https://solar.huawei.com/)
@@ -1881,3 +2758,13 @@ Tuân thủ nghiêm ngặt quy tắc tại [AGENTS.md](../AGENTS.md):
 | claims | Nameplates encode serial numbers, manufacturer model codes, rated power, and grid phase in standardized alphanumeric patterns. Regex parsing enables instantaneous binding of scanned hardware to target Modbus register maps. |
 | implications | Implemented in `src/solar_fleet/onboarding_scanner.py`. Eliminates manual typing errors during commissioning. |
 | open_questions | Handling degraded or damaged QR codes in high-temperature outdoor solar fields. |
+
+
+27 October GW57: the MIT pinned GoodWe local library remains the family decoder.
+Its reproduced TCP association/framing and cancellation/retry defects now have a
+bounded production transport override, bound before discovery without changing
+installed globals. The prior strict upstream expected failures remain a separate
+characterization, not evidence that the repaired path fails or that hardware is
+accepted. See [protocol repair](evidence/goodwe-protocol-repair-2026-10-27.md).
+UDP read replies still lack a wire transaction/register identity. No local
+configuration-acquisition producer, writer or SEMS+ physical acceptance is inferred.

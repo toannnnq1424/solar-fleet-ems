@@ -215,7 +215,7 @@ async def test_legacy_plan_digest_scope_and_non_sending_replay(store, device, op
 
     engine, sim = setup(store, device, operator, capability)
     plan = await engine.preview(operator, device.id, capability.intent, {"value": 20}, persist=False)
-    body = plan.model_dump(mode="json", exclude={"digest", "revision_scope"})
+    body = plan.model_dump(mode="json", exclude={"digest", "revision_scope", "purpose", "trial_id"})
     body["authority_revisions"] = store.revisions("integration", "device", "site", "binding")
     # Compute the old format independently, then load the exact persisted JSON.
     body["digest"] = hashlib.sha256(encoded(body).encode()).hexdigest()

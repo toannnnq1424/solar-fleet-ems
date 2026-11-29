@@ -53,6 +53,31 @@ def test_reports_empty_store(local):
     assert c.get("/api/reports/recent", headers=h).json() == []
 
 
+def test_station_comparison_setup_is_private_and_rechecks_each_plant(local):
+    c, ctl = local
+    url = "/api/reports/station-comparison/preference"
+    setup = {"site_ids": ["other-site", "sim-site"], "interval": "week", "summary": "average"}
+    assert c.get(url).status_code == 401
+    h = login(local)
+    assert c.get(url).json() == {"selection": None}
+    assert c.post(url, headers=h, json={**setup, "site_ids": ["sim-site"] * 2}).status_code == 422
+    assert c.post(url, headers=h, json={**setup, "schedule": "daily"}).status_code == 422
+    assert c.post(url, json=setup).status_code == 403
+    assert c.post(url, headers=h, json=setup).json() == {"selection": setup}
+    assert c.get(url).json() == {"selection": setup}
+    assert c.get("/api/reports/recent").json() == []
+
+    viewer = login(local, "viewer")
+    assert c.get(url).json() == {"selection": None}
+    assert c.post(url, headers=viewer, json=setup).status_code == 403
+
+    h = login(local)
+    ctl.store.db.execute("UPDATE users SET sites=? WHERE id=?", ('["sim-site"]', "admin"))
+    assert c.get(url).json() == {"selection": None, "scope_changed": True}
+    assert c.delete(url, headers={**h, "Content-Type": "application/json"}).json() == {"ok": True}
+    assert c.get(url).json() == {"selection": None}
+
+
 @pytest.mark.parametrize("fmt", ["csv", "excel", "html"])
 def test_archive_download_rechecks_scope_for_existing_session(local, fmt):
     c, ctl = local

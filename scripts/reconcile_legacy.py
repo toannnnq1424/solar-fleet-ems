@@ -1,4 +1,4 @@
-"""Read-only legacy provenance inspection; no upstream imports or license promotion.
+"""Read-only legacy provenance inspection; no execution or license promotion.
 
 Print JSON to stdout; redirect to an evidence file explicitly. Historical tree
 hashes are not compared because the original per-file manifest/algorithm is absent.
@@ -57,8 +57,9 @@ def reconcile(root, inventory, locks):
                      "previous_files": project["files"], "tree_sha256_path_nul_digest_lf": tree,
                      "historical_tree_comparison": "UNVERIFIABLE_WITHOUT_ORIGINAL_ALGORITHM",
                      "license_files": licenses, "locked_files": selected,
-                     "disposition": "reference-only; no new import authorized",
-                     "blocker": "file/dependency license and feature-owner review required before new reuse"})
+                     "source_reuse_authorization": "user-authorized source forks/internal libraries, 2026-10-23",
+                     "disposition": "component adoption assessed separately in legacy-project-audit.md",
+                     "blocker": "module compatibility/integration checks remain component-specific"})
     return {"reviewed_at_utc": datetime.now(UTC).isoformat(), "root_label": root.name,
             "method": "sha256 of sorted UTF-8 relative-path NUL file-sha256 LF; excludes symlinks/cache/build",
             "scope": "local presence, license-file hashes and existing selected-source locks; not legal acceptance",

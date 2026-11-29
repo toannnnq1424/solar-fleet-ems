@@ -61,10 +61,27 @@ def test_market_blank_conflicts_capacity_and_zero_prices(browser_page):
     expect(editor.locator('.metric-tile')).to_have_count(0)
     expect(editor.get_by_role('status')).to_contain_text('Inputs changed')
     page.route('**/api/market-trader/submit-and-clear',lambda route:route.fulfill(status=422,json={'detail':'SYNTHETIC rejected request'}))
-    calculate.click()
-    expect(editor.get_by_role('alert')).to_contain_text('SYNTHETIC rejected request')
+    with page.expect_response('**/api/market-trader/submit-and-clear') as rejected:
+        calculate.click()
+    assert rejected.value.status == 422
+    expect(editor.get_by_role('alert')).to_contain_text('Could not complete the action')
+    expect(editor.get_by_role('alert')).to_contain_text('Please retry')
+    expect(editor).not_to_contain_text('SYNTHETIC rejected request')
+    expect(editor.locator('.metric-tile')).to_have_count(0)
+    expect(editor.locator('.market-scenario-fields')).to_be_enabled()
+    expect(editor.get_by_label('Available capacity (MW)', exact=True)).to_have_value('2')
+    expect(first.get_by_label('Scenario name', exact=True)).to_have_value('SYNTHETIC scenario')
+    expect(first.get_by_label('Assumed market price (EUR/MWh)', exact=True)).to_have_value('0')
     expect(first.get_by_label('Bid price (EUR/MWh)',exact=True)).to_have_value('20')
     expect(calculate).to_be_enabled()
+    expect(editor).not_to_have_attribute('aria-busy', 'true')
+    page.unroute('**/api/market-trader/submit-and-clear')
+    with page.expect_response('**/api/market-trader/submit-and-clear') as retried:
+        calculate.click()
+    assert retried.value.status == 200
+    assert retried.value.json()['submitted_to_market'] is False
+    expect(editor.locator('.metric-tile')).to_have_count(4)
+    expect(editor.get_by_role('status')).to_contain_text('No real trade occurred')
     assert page.request.get(origin+'/api/commands').json()==[]
 
 

@@ -1,7 +1,17 @@
+import { readingAccessRevoked } from './vendor-live-panel.js';
 import { energyFlowCard } from './energy-flow.js';
-import { addPanelExpansion } from './panel-expand.js';
+import { configurationInspection } from './configuration-inspection.js';
+import { vendorAlarmHistory } from './vendor-alarm-history.js';
+import { vendorDocumentation } from './vendor-documentation.js';
+import { dataPolicyContent, readingDetails } from './data-policy.js';
+import { reportedIdentity } from './reported-identity.js';
+import { equipmentCatalog } from './equipment-labels.js';
+import { fleetPlantDirectory } from './fleet-plant-directory.js';
+import { vendorReceiptFresh } from './vendor-freshness.js';
+import { addPanelExpansion, expandedPanel } from './panel-expand.js';
 import { deviceHistoryPanel } from './device-history.js';
 import { deviceLiveMonitor } from './device-live-monitor.js';
+import { deviceVendorChart } from './device-vendor-chart.js';
 import { requestLatestReadings, refreshReadingMessage } from './reading-refresh.js';
 import { nativeDevice } from "./native-device.js";
 import { createLiveFeed } from "./live.js";
@@ -14,32 +24,43 @@ import {
   date,
   errorText,
 } from "./i18n.js";
-import { createWorkbench, maintenanceSections } from "./workbench.js";
+import { createWorkbench, maintenanceSections, reportSections } from "./workbench.js";
 import { accountsView } from "./accounts.js";
 import { deyeConnectionDialog } from './deye-connection.js';
 import { goodweConnectionGuide } from './connection-guide.js';
 import { goodweConnectionDialog } from './goodwe-connection.js';
 import { openRuleEditor } from './rule-editor.js';
 import { icon } from "./icons.js";
-import { schemaControl } from "./schema-form.js";
+import { schemaControl, fieldCaption } from "./schema-form.js";
+import { commandDiff, planCurrent, planDeadline } from './command-review.js';
 import { renderPlantsMainWorkspace, openPlantWizard } from "./plant-workspace.js";
-import { renderDevicesMainWorkspace, createDeviceWorkspace } from "./device-workspace.js";
+import {
+  deviceWorkspaceNavigation, deviceWorkspaceRoute, renderDeviceRecords, renderDevicesMainWorkspace,
+} from "./device-workspace.js";
 import { createCommissioningWorkspace } from "./commissioning-workspace.js";
 import { renderGisMapWorkspace, createGisMapView } from "./gis-map.js";
 import { renderTopologyWorkspace, createTopologyView } from "./topology-view.js";
 import { createFirmwareWorkspace } from "./firmware-workspace.js";
 import { renderSiteOverviewWorkspace } from "./site-overview-workspace.js";
-import { renderControlMainWorkspace } from "./control-workspace.js";
+import { renderControlMainWorkspace, controlReviewAction, controlTaskCard } from "./control-workspace.js";
+import { openEquipmentMetadata } from './equipment-metadata.js';
+import { closeSidePanel, openSidePanel } from './side-panel.js';
 import { renderScheduleMainWorkspace } from "./schedule-workspace.js";
 import { openScheduleEditor } from './schedule-editor.js';
 import { renderEmsWorkspace } from "./ems-workspace.js";
 import { renderDataConnectionsWorkspace, ownsDataWorkspaceRoute } from "./data-workspace.js";
 import { renderIncidentWorkspace } from "./incident-workspace.js";
 import { renderReportWorkspace } from "./report-workspace.js";
+import { reportCenter } from "./report-center.js";
+import { isScheduledPeriod, reportSchedules } from "./report-schedules.js";
+import { stationReportView, inverterReportView } from "./vendor-report-center.js";
+import { comparisonWorkspace } from './comparison-workspace.js';
 import { renderJournalMainWorkspace } from "./journal-workspace.js";
-import { renderSettingsWorkspace } from "./settings-workspace.js";
+import { renderSettingsWorkspace, settingsNavigation } from "./settings-workspace.js";
 
 const $ = (s, p = document) => p.querySelector(s);
+const toastRegion = $("#toast");
+toastRegion.hidden = false;
 const state = {
   me: null,
   csrf: "",
@@ -93,7 +114,7 @@ function navigation() {
       "chart",
     ],
     ["incidents", "main", "", l("Cảnh báo", "Alerts"), "bell"],
-    ["reports", "analytics", "", l("Báo cáo", "Reports"), "report"],
+    ["reports", "station-report", "", l("Báo cáo", "Reports"), "report"],
     ["incidents", "health", "", l("Bảo trì", "Maintenance"), "tool"],
     ["operations", "main", "journal", l("Nhật ký", "Journal"), "report"],
     ["settings", "main", "users", l("Người dùng", "Users"), "device"],
@@ -123,77 +144,96 @@ function settingsMenu() {
         ["source_policy", "", l("Nguồn dữ liệu", "Data sources")],
         ["notification_policy", "", l("Thông báo", "Notifications")],
         ["main", "security", l("Nhật ký bảo mật", "Security journal")],
+        ["main", "maps", l("Bản đồ", "Maps")],
         [
           "main",
           "evidence",
           l("Tài liệu & tương thích", "Evidence & compatibility"),
         ],
       ]
-        .filter(([, tab]) => admin() || !["users", "security", "site_config", "device_onboarding"].includes(tab))
+        .filter(([, tab]) => admin() || !["users", "security", "site_config", "device_onboarding", "maps"].includes(tab))
         .map(([section, tab, label]) =>
           btn(label, () => {
             closeDialog();
             return go("settings", tab, section);
           }),
         ),
-      p(
-        l(
-          "Tài khoản hãng: thêm kết nối → chọn tài khoản → kiểm tra → đồng bộ. Điều khiển luôn cần kiểm tra tương thích và đọc lại thiết bị.",
-          "Vendor accounts: add a connection → select the account → check → synchronize. Control always requires compatibility checks and device readback.",
-        ),
-      ),
+      btn(l('Dữ liệu & quyền điều khiển', 'Data & control policy'), () => showDialog(
+        l('Dữ liệu & quyền điều khiển', 'Data & control policy'), dataPolicyContent({div, e, p}))),
     ),
   );
 }
 function globalSearch(query = "") {
   const search = input("search", query);
-  search.placeholder = l(
-    "Tìm nhà máy, thiết bị, cảnh báo…",
-    "Search plants, devices, alerts…",
-  );
-  search.setAttribute("aria-label", search.placeholder);
-  const results = div("stack");
+  search.placeholder = l('Tìm màn hình, nhà máy, thiết bị, cảnh báo…', 'Find a page, plant, device or alert…');
+  search.setAttribute('aria-label', search.placeholder);
+  const results = div('workspace-search-results');
+  const key = text => String(text ?? '').toLocaleLowerCase().normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '').replace(/đ/g, 'd');
+  const routes = [...navigation(),
+    ['reports','center','',l('Trung tâm báo cáo','Report center'),'report'],
+    ['reports','comparison','',l('So sánh dữ liệu','Data comparison'),'chart'],
+    ['reports','inverter-report','',l('Báo cáo biến tần','Inverter report'),'device'],
+    ['reports','report-schedules','',l('Lịch báo cáo','Report schedules'),'calendar'],
+    ['incidents','vendor-alarms','',l('Báo động từ hãng','Vendor alarms'),'bell']];
+  function item(glyph, title, detail, action) {
+    const row = btn('', action, 'workspace-search-result');
+    row.append(icon(glyph), div('stack-tight', e('strong', title), detail ? e('small',detail,'muted') : null), icon('chevronRight'));
+    return row;
+  }
+  function section(title, children) {
+    if (!children.length) return;
+    const group = e('section', '', 'workspace-search-group');
+    group.append(e('h3', title), ...children);
+    results.append(group);
+  }
   const draw = () => {
-    const q = search.value.toLocaleLowerCase().trim();
-    const sites = state.fleet.sites.filter((s) =>
-      `${s.name} ${s.customer || ""}`.toLocaleLowerCase().includes(q),
-    );
-    const devices = state.fleet.devices.filter((d) =>
-      `${d.name || ""} ${d.vendor_id} ${d.identity.vendor}`
-        .toLocaleLowerCase()
-        .includes(q),
-    );
-    const alerts = (state.ops.incident || []).filter((a) =>
-      a.title.toLocaleLowerCase().includes(q),
-    );
-    results.replaceChildren(
-      ...sites.slice(0, 6).map((site) =>
-        btn(site.name, () => {
-          closeDialog();
-          state.site = site.id;
-          return go("plants", "", "plant");
-        }),
-      ),
-      ...devices
-        .slice(0, 6)
-        .map((device) =>
-          btn(device.vendor_id, () => deviceDetail(device.id)),
-        ),
-      ...alerts.slice(0, 5).map((a) =>
-        btn(a.title, () => {
-          closeDialog();
-          state.site = a.site_id;
-          return go("incidents");
-        }),
-      ),
-    );
-    if (!results.childElementCount) results.append(p(t("noData")));
+    const needle = key(search.value.trim());
+    const matches = fields => fields.map(key).join(' ').includes(needle);
+    results.replaceChildren();
+    section(l('Màn hình','Pages'), routes.filter(([, , , label]) => matches([label]))
+      .slice(0, needle ? 8 : 5).map(([page, part, tab, label, glyph]) =>
+        item(glyph, label, null, () => { closeDialog(); return go(page, tab, part); })));
+    section(l('Nhà máy','Plants'), state.fleet.sites.filter(site => matches([site.name, site.customer, site.vendor]))
+      .slice(0, 5).map(site => item('plant', site.name, site.vendor, () => {
+        closeDialog(); state.site = site.id; return go('overview','overview','main');
+      })));
+    if (needle) {
+      section(l('Thiết bị','Equipment'), equipmentCatalog(state.fleet.devices, state.fleet.sites)
+        .filter(entry => matches([entry.search])).slice(0, 6).map(entry =>
+          item('device', entry.title, [entry.site, entry.vendor, entry.serial].filter(Boolean).join(' · '),
+            () => deviceDetail(entry.device.id))));
+      section(l('Cảnh báo','Alerts'), (state.ops.incident || []).filter(alert => matches([alert.title]))
+        .slice(0, 5).map(alert => item('bell', alert.title, siteName(alert.site_id), () => {
+          closeDialog(); state.site = alert.site_id; return go('incidents');
+        })));
+    }
+    if (!results.childElementCount) results.append(p(l('Không tìm thấy kết quả.', 'No matching results.')));
   };
+  const dialog = div('workspace-search', search, results);
   search.oninput = draw;
+  dialog.onkeydown = event => {
+    const buttons = [...results.querySelectorAll('button')];
+    const index = buttons.indexOf(document.activeElement);
+    if (event.key === 'ArrowDown' && buttons.length) {
+      event.preventDefault(); buttons[Math.min(index + 1, buttons.length - 1)].focus();
+    } else if (event.key === 'ArrowUp' && index >= 0) {
+      event.preventDefault(); (buttons[index - 1] || search).focus();
+    } else if (event.key === 'Enter' && event.target === search && buttons.length) {
+      event.preventDefault(); buttons[0].click();
+    }
+  };
   draw();
-  showDialog(l("Tìm trong hệ thống", "Search the workspace"), search, results);
+  showDialog(l("Tìm trong hệ thống", "Search the workspace"), dialog);
   search.focus();
 }
+document.addEventListener('keydown', event => {
+  if (event.key !== '/' || event.altKey || event.ctrlKey || event.metaKey ||
+      event.defaultPrevented || !state.me || document.querySelector('dialog[open]') ||
+      event.target.closest?.('input,select,textarea,[contenteditable="true"]')) return;
+  event.preventDefault();
+  globalSearch();
+});
 const e = (tag, text = "", cls = "") => {
   const n = document.createElement(tag);
   if (text instanceof Node) n.append(text);
@@ -297,12 +337,14 @@ function empty(title, description, action) {
     action,
   );
 }
-function toast(text) {
-  const el = $("#toast");
-  el.textContent = text;
-  el.hidden = false;
+function toast(text, tone = "") {
+  toastRegion.dataset.tone = tone;
+  toastRegion.textContent = text;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => (el.hidden = true), 9000);
+  toast.timer = setTimeout(() => {
+    toastRegion.textContent = "";
+    delete toastRegion.dataset.tone;
+  }, 9000);
 }
 async function run(action) {
   try {
@@ -314,15 +356,16 @@ async function run(action) {
     );
   }
 }
-async function api(path, body) {
+async function api(path, body, method) {
   const options = { credentials: "same-origin", headers: {} };
-  if (body !== undefined) {
-    options.method = "POST";
+  if (method !== undefined && !["GET", "POST", "DELETE"].includes(method)) throw new Error("unsupported_request_method");
+  if (body !== undefined || (method && method !== "GET")) {
+    options.method = method || "POST";
     options.headers = {
       "Content-Type": "application/json",
       "X-CSRF-Token": state.csrf,
     };
-    options.body = JSON.stringify(body);
+    if (body !== undefined) options.body = JSON.stringify(body);
   }
   const response = await fetch("/api" + path, options);
   let result;
@@ -333,6 +376,7 @@ async function api(path, body) {
   }
   if (!response.ok) {
     if (response.status === 401 && path != "/login") {
+      ++loadRequest;
       state.me = null;
       state.csrf = "";
       showLogin();
@@ -341,6 +385,12 @@ async function api(path, body) {
       errorText(result.error || result.detail || "request_failed"),
     );
     error.status = response.status;
+    error.code = typeof result.detail === 'string' ? result.detail : result.error;
+    const retryAfter = response.headers.get('Retry-After');
+    if (retryAfter && /^\d{1,3}$/.test(retryAfter)) error.retryAfterSeconds = Number(retryAfter);
+    // Display owners project only the bounded diagnostic schema, never raw
+    // vendor messages/response bodies. Existing human error semantics stay put.
+    error.diagnostic = result.diagnostic;
     throw error;
   }
   return result;
@@ -369,7 +419,21 @@ const admin = () =>
   state.me.user.site_ids.includes("*");
 const operator = () => state.me?.user.role !== "Viewer";
 const siteName = (id) => state.fleet.sites.find((s) => s.id === id)?.name || id;
-const siteScopeLabel = site => [site.name, site.vendor, site.account_label].filter(Boolean).join(' · ');
+function siteScopeOptions() {
+  const counts = new Map();
+  const entries = state.fleet.sites.map(site => {
+    const label = [site.name, site.vendor].filter(Boolean).join(' · ');
+    counts.set(label, (counts.get(label) || 0) + 1);
+    return [site.id, label];
+  });
+  const ordinals = new Map();
+  return entries.map(([id, label]) => {
+    if (counts.get(label) < 2) return [id, label];
+    const ordinal = (ordinals.get(label) || 0) + 1;
+    ordinals.set(label, ordinal);
+    return [id, label + ' · ' + l('Mục ', 'Entry ') + number(ordinal, 0)];
+  });
+}
 const sites = () =>
   state.fleet.sites.filter((s) => !state.site || s.id === state.site);
 const devices = () =>
@@ -380,24 +444,29 @@ const records = (kind) =>
   );
 const siteSelect = (value) =>
   select(
-    state.fleet.sites.map((s) => [s.id, siteScopeLabel(s)]),
+    siteScopeOptions(),
     value || state.site,
   );
 function showDialog(title, ...children) {
   $("#dialog-close").setAttribute("aria-label", l("Đóng", "Close"));
-  $("#dialog-title").textContent = title;
+  const heading = $("#dialog-title");
+  heading.textContent = title;
+  heading.classList.toggle('device-title', children[0]?.classList?.contains('device-dialog-content') === true);
   $("#dialog-content").replaceChildren(...children);
   if (!$("#dialog").open) $("#dialog").showModal();
 }
 function closeDialog() {
-  $("#dialog").close();
+  if ($("#dialog").open) $("#dialog").close();
+  else closeSidePanel();
   $("#dialog-content").replaceChildren();
 }
 $("#dialog-close").onclick = closeDialog;
-$("#dialog").addEventListener("close", () =>
-  $("#dialog-content").replaceChildren(),
-);
-function form(onSubmit, label = t("save")) {
+$("#dialog").addEventListener("close", () => {
+  // The close event is queued. A successful form can already have reopened
+  // this shared dialog with a one-time receipt before the old event arrives.
+  if (!$("#dialog").open) $("#dialog-content").replaceChildren();
+});
+function form(onSubmit, label = t("save"), cancel = closeDialog) {
   const f = e("form", "", "form"),
     error = e("div", "", "error");
   error.setAttribute("role", "alert");
@@ -408,7 +477,7 @@ function form(onSubmit, label = t("save")) {
       f,
       ...children,
       error,
-      div("form-actions", btn(t("cancel"), closeDialog, 'dialog-cancel'), submit),
+      div("form-actions", btn(t("cancel"), cancel, 'dialog-cancel'), submit),
     );
   f.onsubmit = async (event) => {
     event.preventDefault();
@@ -454,23 +523,67 @@ function brand() {
   return div(
     "brand",
     e("span", "", "brand-icon"),
-    div(
-      "brand-copy",
-      e("span", "SolarOne"),
-      e("small", "Smart O&M for a brighter tomorrow"),
-    ),
+    div("brand-copy", e("span", "SolarOne")),
   );
 }
-function table(headers, rows) {
+const themeKey = 'solarone-appearance';
+let appearance = 'light';
+try { if (localStorage.getItem(themeKey) === 'dark') appearance = 'dark'; } catch { /* Browser preference only. */ }
+document.documentElement.dataset.theme = appearance;
+
+function appearancePicker() {
+  const picker = select([['light', ''], ['dark', '']], appearance);
+  const control = field('', picker);
+  function translate() {
+    control.firstElementChild.textContent = l('Giao diện', 'Appearance');
+    picker.options[0].textContent = l('Sáng', 'Light');
+    picker.options[1].textContent = l('Tối', 'Dark');
+  }
+  picker.onchange = () => {
+    appearance = picker.value;
+    document.documentElement.dataset.theme = appearance;
+    try { localStorage.setItem(themeKey, appearance); } catch { /* Keep the in-memory preference. */ }
+  };
+  translate();
+  return {control, translate};
+}
+function accountMenu() {
+  showDialog(l('Tài khoản', 'Account'),
+    div('stack account-menu',
+      e('strong', state.me.user.id),
+      appearancePicker().control,
+      div('account-mobile-tools',
+        btn(l('Tìm kiếm toàn hệ thống', 'Search workspace'), () => globalSearch(), 'secondary'),
+        btn(l('Thông báo', 'Notifications'), () => {
+          closeDialog();
+          return go('overview', '', 'inbox');
+        }, 'secondary')),
+      div('row',
+        btn(l('Trợ giúp và cài đặt', 'Help and settings'), settingsMenu, 'secondary'),
+        btn(l('Đăng xuất', 'Sign out'), () => { closeDialog(); return logout(); }))));
+}
+function table(headers, rows, {responsiveRecords = false} = {}) {
   const table = e("table");
   const tr = e("tr");
-  headers.forEach((h) => tr.append(e("th", h)));
-  add(table, add(e("thead"), tr));
+  headers.forEach((h) => {
+    const header = e("th", h);
+    header.scope = 'col';
+    tr.append(header);
+  });
+  add(table, add(e("thead", "", responsiveRecords ? "record-header" : ""), tr));
   const body = e("tbody");
   for (const row of rows) {
-    const tr = e("tr");
-    for (const cell of row) {
+    const tr = e("tr", "", responsiveRecords ? "record-row" : "");
+    for (const [index, cell] of row.entries()) {
       const td = e("td");
+      if (responsiveRecords) td.dataset.label = headers[index];
+      // Reserve the final action column's intrinsic width without preventing
+      // descriptive cells, equipment names or specialized tables from wrapping.
+      if (index === headers.length - 1 && (cell instanceof HTMLButtonElement ||
+          (cell instanceof HTMLElement && cell.matches('.row') && cell.children.length &&
+            [...cell.children].every(child => child instanceof HTMLButtonElement)))) {
+        td.classList.add('table-action-cell');
+      }
       td.append(
         cell instanceof Node ? cell : document.createTextNode(cell ?? "—"),
       );
@@ -484,7 +597,39 @@ function table(headers, rows) {
     body.append(add(e('tr'),cell));
   }
   table.append(body);
-  return div("table-scroll", table);
+  const viewport = div(responsiveRecords ? 'table-scroll responsive-record-table' : 'table-scroll', table);
+  if (rows.length) {
+    const sizeObserver = e('solar-table-viewport');
+    sizeObserver.label = l('Bảng cuộn ngang', 'Horizontally scrollable table');
+    return add(viewport, sizeObserver);
+  }
+  return viewport;
+}
+if (!customElements.get('solar-table-viewport')) {
+  customElements.define('solar-table-viewport', class extends HTMLElement {
+    connectedCallback() {
+      const viewport = this.parentElement;
+      if (viewport.classList.contains('wide-table')) return;
+      this.observer = new ResizeObserver(() => {
+        if (viewport.classList.contains('wide-table')) {
+          this.observer.disconnect();
+          return;
+        }
+        const scrollable = viewport.scrollWidth > viewport.clientWidth + 1;
+        viewport.toggleAttribute('data-scrollable', scrollable);
+        if (scrollable) {
+          viewport.tabIndex = 0;
+          viewport.setAttribute('role','group');
+          viewport.setAttribute('aria-label',this.label);
+        } else {
+          for (const attribute of ['tabindex','role','aria-label']) viewport.removeAttribute(attribute);
+        }
+      });
+      this.observer.observe(viewport);
+      this.observer.observe(viewport.firstElementChild);
+    }
+    disconnectedCallback() { this.observer?.disconnect(); }
+  });
 }
 function tabs(options, current, change) {
   const root = e("div", "", "tabs");
@@ -496,24 +641,38 @@ function tabs(options, current, change) {
     root.append(b);
   }
   root.onkeydown=event=>{
-    if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;
+    if(!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Home','End'].includes(event.key))return;
     const buttons=[...root.querySelectorAll('[role="tab"]')],index=buttons.indexOf(document.activeElement);
     if(index<0)return;event.preventDefault();
-    const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(event.key==='ArrowRight'?1:-1)+buttons.length)%buttons.length;
+    const next=event.key==='Home'?0:event.key==='End'?buttons.length-1:(index+(['ArrowRight','ArrowDown'].includes(event.key)?1:-1)+buttons.length)%buttons.length;
     buttons[next].focus();
   };
   return root;
 }
+function revealActiveTabs(root) {
+  // Scroll only the tab strip; never move the page or steal keyboard focus.
+  requestAnimationFrame(() => {
+    if (!root.isConnected) return;
+    for (const strip of root.querySelectorAll('.tabs, .overview-subtabs')) {
+      const active = strip.querySelector('[aria-selected="true"], .active');
+      if (!active) continue;
+      const bounds = strip.getBoundingClientRect(), selected = active.getBoundingClientRect();
+      if (selected.left < bounds.left) strip.scrollLeft -= bounds.left - selected.left + 8;
+      else if (selected.right > bounds.right) strip.scrollLeft += selected.right - bounds.right + 8;
+    }
+  });
+}
 function kpis(items) {
   return div(
     "kpis",
-    ...items.map(([glyph, label, value]) =>
-      div(
-        "card kpi",
-        div("icon", icon(({"⌂":"home","▤":"device","△":"alert","◷":"clock","↻":"refresh","✓":"check","!":"alert"})[glyph] || glyph)),
-        div("", e("span", label), e("strong", value)),
-      ),
-    ),
+    ...items.map(([glyph, label, value, action]) => {
+      const tile = action ? btn('', action, 'card kpi kpi-action') : div('card kpi');
+      tile.append(
+        div('icon', icon(({'⌂':'home','▤':'device','△':'alert','◷':'clock','↻':'refresh','✓':'check','!':'alert'})[glyph] || glyph)),
+        div('', e('span', label), e('strong', value)));
+      if (action) tile.append(icon('chevronRight'));
+      return tile;
+    }),
   );
 }
 function searchable(headers, items, build, filters = []) {
@@ -599,6 +758,10 @@ function searchable(headers, items, build, filters = []) {
   return div("stack", div("toolbar", q, v, ...filters), out, pager);
 }
 function showLogin() {
+  live.stop();
+  livePending = false;
+  clearTimeout(liveTimer);
+  closeSidePanel();
   // An initial /me rejection and its caller can both request this view.
   // Preserve any credentials the user has already begun entering.
   if ($("#root .login")) return;
@@ -607,7 +770,10 @@ function showLogin() {
   const user = input(),
     password = input("password");
   user.required = password.required = true;
-  user.autocomplete = "username";
+  user.id = "solarone-login-username";
+  user.name = user.autocomplete = "username";
+  password.id = "solarone-login-password";
+  password.name = "password";
   password.autocomplete = "current-password";
   user.maxLength = 100;
   password.maxLength = 256;
@@ -615,92 +781,156 @@ function showLogin() {
     async () => {
       await api("/login", { username: user.value, password: password.value });
       password.value = "";
-      await load();
-      await render();
+      if (await load()) await render();
     },
     l("Vào không gian làm việc →", "Open workspace →"),
   );
+  f.id = "solarone-login";
+  f.method = "post";
   f.finish(
     field(l("Tài khoản cục bộ", "Local account"), user),
     field(t("password"), password),
   );
   f.querySelector(".form-actions button").remove();
-  $("#root").replaceChildren(
-    div(
-      "login",
-      div(
-        "login-story",
-        brand(),
-        div(
-          "",
-          e(
-            "div",
-            l("MỘT NỀN TẢNG. NHIỀU HỆ THỐNG.", "ONE PLATFORM. MANY SYSTEMS."),
-            "eyebrow",
-          ),
-          e(
-            "h1",
-            l(
-              "Nắm rõ năng lượng.\nChủ động vận hành.",
-              "Understand your energy.\nStay in control.",
-            ),
-          ),
-          p(
-            l(
-              "Quản lý nhà máy, thiết bị và công việc vận hành từ một nơi.",
-              "Manage plants, equipment and operational work in one place.",
-            ),
-          ),
-        ),
-        p(l("Controller tại máy của bạn · 0.2", "Your local controller · 0.2")),
-      ),
-      div(
-        "login-side",
-        languagePicker(),
-        div(
-          "login-box",
-          e("div", l("CHÀO MỪNG TRỞ LẠI", "WELCOME BACK"), "eyebrow"),
-          e("h2", l("Đăng nhập Solar Fleet", "Sign in to Solar Fleet")),
-          p(
-            l(
-              "Dùng tài khoản được quản trị viên cấp.",
-              "Use the account provided by your administrator.",
-            ),
-          ),
-          f,
-        ),
-      ),
-    ),
-  );
+  const languageSelect = languagePicker();
+  const theme = appearancePicker();
+  const title = e('h1'), help = p('');
+  const accountCaption = f.querySelector('label:first-of-type span');
+  const passwordCaption = f.querySelector('label:nth-of-type(2) span');
+  const submit = f.querySelector('button[type="submit"]');
+  function translateLogin() {
+    document.documentElement.lang = language;
+    $('.skip-link').textContent = l('Tới nội dung chính', 'Skip to content');
+    title.textContent = l('Đăng nhập SolarOne', 'Sign in to SolarOne');
+    help.textContent = l('Dùng tài khoản cục bộ được quản trị viên cấp.', 'Use the local account provided by your administrator.');
+    accountCaption.textContent = l('Tài khoản cục bộ', 'Local account');
+    passwordCaption.textContent = t('password');
+    submit.textContent = l('Vào không gian làm việc →', 'Open workspace →');
+    theme.translate();
+  }
+  languageSelect.onchange = () => {
+    setLanguage(languageSelect.value);
+    translateLogin();
+  };
+  translateLogin();
+  const panel = e('main', '', 'login-box');
+  panel.id = 'content';
+  panel.tabIndex = -1;
+  panel.append(div('login-card-title', title, help), f);
+  const masthead = e('header', '', 'login-masthead');
+  masthead.append(brand(), div('login-preferences', languageSelect, theme.control));
+  const art = div('login-solar-pattern');
+  art.setAttribute('aria-hidden', 'true');
+  $("#root").replaceChildren(div('login solarone-login-layout', masthead, art, panel));
 }
 let livePending = false,
   liveBusy = false,
   liveTimer;
+let fleetDirectoryTimer, fleetDirectoryRevision = 0, fleetDirectoryCommit = 0, fleetDirectoryRead;
+function readDirectoryFleet() {
+  // Share only the in-flight local GET for this authenticated session.
+  if (fleetDirectoryRead?.session === state.me && fleetDirectoryRead.revision === fleetDirectoryRevision) {
+    return fleetDirectoryRead.promise;
+  }
+  const request = {session: state.me, revision: fleetDirectoryRevision, promise: api('/fleet')};
+  fleetDirectoryRead = request;
+  const clear = () => { if (fleetDirectoryRead === request) fleetDirectoryRead = null; };
+  request.promise.then(clear, clear);
+  return request.promise;
+}
+function updateScopeOptions() {
+  const control = document.querySelector('.topbar .scope select');
+  if (!control || document.activeElement === control) return;
+  const options = [['', t('all')], ...siteScopeOptions()];
+  if (options.length === control.options.length && options.every(([id, label], index) =>
+    control.options[index].value === id && control.options[index].textContent === label)) return;
+  control.replaceChildren(...select(options, state.site).children);
+  control.value = state.site;
+}
+function queueFleetDirectoryUpdate() {
+  if (!state.me || document.hidden) return;
+  const revision = ++fleetDirectoryRevision;
+  clearTimeout(fleetDirectoryTimer);
+  fleetDirectoryTimer = setTimeout(async () => {
+    const session = state.me, request = loadRequest;
+    if (!session || document.hidden) return;
+    try {
+      const fleet = await readDirectoryFleet();
+      if (state.me !== session || request !== loadRequest || revision !== fleetDirectoryRevision ||
+          document.hidden || !Array.isArray(fleet?.sites) || !Array.isArray(fleet?.devices)) return;
+      state.fleet = fleet;
+      ++fleetDirectoryCommit;
+      if (state.site && !fleet.sites.some(site => site.id === state.site)) {
+        state.site = '';
+        closeDialog();
+        await render();
+        return;
+      }
+      updateScopeOptions();
+      if (fleet.sites.length && document.querySelector('[data-system-awaiting-plant]')) await render();
+    } catch {
+      // Keep the last scoped directory on transient failure. The stream or a
+      // visibility change can retry, and the API handles a lost session.
+    }
+  }, 1000);
+}
+const streamLabel = value => ({
+  CONNECTED: l('Đã kết nối cập nhật màn hình', 'Screen updates connected'),
+  CONNECTING: l('Đang kết nối cập nhật', 'Connecting screen updates'),
+  DISCONNECTED: l('Đang kết nối lại', 'Reconnecting screen updates'),
+  REAUTHENTICATE: l('Cần đăng nhập lại', 'Sign in again for updates'),
+}[value] || l('Kết nối cập nhật', 'Update connection'));
+function updateStreamLabel(node, value) {
+  node.textContent = streamLabel(value);
+  node.dataset.state = value || 'UNKNOWN';
+}
 const live = createLiveFeed({
   authenticated: () => Boolean(state.me),
+  ready: packet => {
+    queueFleetDirectoryUpdate();
+    document.dispatchEvent(new CustomEvent('solar-readings-ready', {detail: packet}));
+    // A reconnect can have only a heartbeat when no retained invalidation is
+    // left. Re-read the local fleet too, with the same form/focus guards.
+    livePending = true;
+    queueLiveUpdate();
+  },
   status: (value) => {
     state.streamStatus = value;
     const label = document.querySelector(".stream-status");
-    if (label)
-      label.textContent =
-        value === "CONNECTED"
-          ? l("Đã kết nối cập nhật màn hình", "Screen updates connected")
-          : l("Kết nối UI: ", "UI connection: ") + value;
+    if (label) updateStreamLabel(label, value);
   },
-  changed: () => {
+  changed: packet => {
+    // Mounted system/map owners project new readings without replacing active
+    // inputs, selection or a provider iframe. Other routes keep their existing
+    // form-aware whole-workspace refresh policy.
+    if (packet?.type === 'reset' || packet?.changes?.some(change => change.topic === 'plants')) {
+      queueFleetDirectoryUpdate();
+    }
+    if (packet) document.dispatchEvent(new CustomEvent('solar-readings-ready', {detail: packet}));
     livePending = true;
-    clearTimeout(liveTimer);
-    liveTimer = setTimeout(updateLive, 1000);
+    queueLiveUpdate();
   },
 });
+function queueLiveUpdate() {
+  clearTimeout(liveTimer);
+  liveTimer = setTimeout(updateLive, 1000);
+}
 async function updateLive() {
   if (!livePending || !state.me || liveBusy) return;
+  // Inventory owns scoped, in-place local snapshots even while filters or its
+  // task chooser have focus. Avoid a second GET and whole-shell replacement.
+  if ((state.page === 'devices' && state.section === 'main' &&
+      document.querySelector('.device-inventory-live-owner')) ||
+      (state.page === 'overview' && !state.site && document.querySelector('[data-fleet-directory-live]'))) {
+    livePending = false;
+    return;
+  }
   if (
     document.hidden ||
-    document.fullscreenElement ||
+    expandedPanel() ||
     document.querySelector("dialog[open]") ||
-    document.activeElement?.matches("input,select,textarea") ||
-    (state.page === 'devices' && !['', 'inventory'].includes(state.deviceTab || '')) ||
+    document.activeElement?.matches("input,select,textarea,.overview-data-notices summary") ||
+    (state.page === 'devices' && state.tab) ||
     (state.page === 'overview' && !['', 'overview'].includes(state.tab)) ||
     !["overview", "devices"].includes(state.page) ||
     state.section !== "main"
@@ -711,60 +941,129 @@ async function updateLive() {
   liveBusy = true;
   const epochBeforeLoad=state.epoch;
   try {
-    await load();
+    const loaded = await load();
     // A fullscreen diagram is a reading snapshot. Keep its DOM and freshness
     // timer intact if a stream refresh started just before entering fullscreen.
-    if (document.fullscreenElement || state.epoch !== epochBeforeLoad || document.querySelector('dialog[open]') || document.activeElement?.matches('input,select,textarea')) {
+    if (!loaded || document.hidden || expandedPanel() || state.epoch !== epochBeforeLoad || document.querySelector('dialog[open]') || document.activeElement?.matches('input,select,textarea,.overview-data-notices summary')) {
       livePending = true;
       return;
     }
-    await render();
+    await render({preserveScroll:true});
   } catch {
     /* Existing API handler owns session errors. */
   } finally {
     liveBusy = false;
+    // A visibility/focus/stream event can arrive while this request is busy.
+    // Retry once after it settles; blocked workspaces keep their pending flag.
+    if (livePending) queueLiveUpdate();
   }
 }
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) updateLive();
+  if (!document.hidden) {
+    livePending = true;
+    updateLive();
+    queueFleetDirectoryUpdate();
+  }
 });
-document.addEventListener("fullscreenchange", () => {
-  if (!document.fullscreenElement) updateLive();
+document.addEventListener('focusout', () => { if (livePending) queueLiveUpdate(); });
+document.addEventListener('close', () => { if (livePending) queueLiveUpdate(); }, true);
+document.addEventListener("panel-expansion-change", () => {
+  if (!expandedPanel()) updateLive();
 });
 window.addEventListener("beforeunload", () => live.stop());
 let restoredScopeFor = null;
+let loadRequest = 0;
 const scopeKey = () => 'solar-fleet-scope:' + state.me.user.id;
+const sidebarPreferences = new Map();
+const sidebarPreferenceKey = user => 'solar-fleet-sidebar-collapsed:' + user;
+function sidebarCollapsed() {
+  const user = state.me?.user?.id;
+  if (!user) return false;
+  if (!sidebarPreferences.has(user)) {
+    let collapsed = false;
+    try { collapsed = localStorage.getItem(sidebarPreferenceKey(user)) === 'true'; }
+    catch { /* Keep an in-memory preference when storage is unavailable. */ }
+    sidebarPreferences.set(user, collapsed);
+  }
+  return sidebarPreferences.get(user);
+}
+function rememberSidebar(collapsed) {
+  const user = state.me?.user?.id;
+  if (!user) return;
+  sidebarPreferences.set(user, collapsed);
+  try { localStorage.setItem(sidebarPreferenceKey(user), String(collapsed)); }
+  catch { /* A layout preference must never block navigation. */ }
+}
 async function load() {
-  state.me = await api("/me");
-  state.csrf = state.me.csrf;
-  live.start();
-  [state.fleet, state.ops, state.providers, state.work] = await Promise.all([
+  const request = ++loadRequest, epoch = state.epoch, site = state.site;
+  const current = () => request === loadRequest && epoch === state.epoch && site === state.site;
+  const me = await api("/me");
+  if (!current()) return false;
+  const directoryCommit = fleetDirectoryCommit;
+  const [fleet, ops, providers, work] = await Promise.all([
     api("/fleet"),
     api("/operations"),
     api("/providers"),
     api("/workbench"),
   ]);
+  if (!current()) return false;
+  if (directoryCommit === fleetDirectoryCommit) state.fleet = fleet;
+  Object.assign(state, {me, csrf: me.csrf, ops, providers, work});
+  live.start();
   if (restoredScopeFor !== state.me.user.id) {
     try { state.site = sessionStorage.getItem(scopeKey()) || ''; } catch { /* Storage can be disabled. */ }
     restoredScopeFor = state.me.user.id;
   }
   if (state.site && !state.fleet.sites.some((s) => s.id === state.site))
     state.site = "";
+  return true;
 }
 async function go(page, tab = "", section = "main") {
+  if (page === 'devices') [section, tab] = deviceWorkspaceRoute(section, tab);
   state.section = section;
   state.page = page;
   state.tab = tab;
-  location.hash = routeHash();
+  const nextHash = '#' + routeHash();
+  if (nextHash !== location.hash) history.pushState(null, '', nextHash);
+  await render();
+}
+async function openPlant(siteId, tab = 'overview') {
+  if (!state.fleet.sites.some(site => site.id === siteId)) return;
+  state.plantReturn = state.page === 'plants' && state.section === 'main' ? 'directory' : 'fleet';
+  state.site = siteId;
+  await go('overview', tab);
+  if (state.site === siteId && state.tab === tab) {
+    window.scrollTo(0, 0);
+    const heading = document.querySelector('.site-heading h1');
+    if (heading) { heading.tabIndex = -1; heading.focus({preventScroll:true}); }
+  }
+}
+
+async function showAllPlants() {
+  const atPlant = state.page === 'overview' && state.site;
+  const returnTo = atPlant ? state.plantReturn : null;
+  state.site = "";
+  delete state.plantReturn;
+  if (returnTo === 'directory') return go('plants');
+  if (state.page === 'overview') return go('overview');
   await render();
 }
 async function refresh() {
-  await load();
-  await render();
+  if (await load()) await render();
 }
 async function refreshReadings() {
+  const context = [state.epoch, state.page, state.section, state.tab, state.site, state.me?.user?.id];
   const result = await requestLatestReadings(api, state.site ? {site_id: state.site} : {});
-  await refresh();
+  // A completed source read must not pull the user back to an earlier scope.
+  if (context.some((value, index) => value !== [state.epoch, state.page, state.section,
+      state.tab, state.site, state.me?.user?.id][index])) return;
+  if (document.querySelector('solar-system-reading-refresh') &&
+      (state.page === 'topology' || state.page === 'plants' ||
+       (state.page === 'overview' && !state.site && document.querySelector('[data-fleet-directory-live]')) ||
+       (state.page === 'devices' && document.querySelector('.device-inventory-live-owner')))) {
+    queueFleetDirectoryUpdate();
+    document.dispatchEvent(new CustomEvent('solar-readings-ready', {detail: {type:'reset', site_id:state.site || null}}));
+  } else await refresh();
   toast(refreshReadingMessage(result));
 }
 function findActiveNavEntry(entries, state) {
@@ -798,8 +1097,8 @@ function findActiveNavEntry(entries, state) {
       return !isMaintenance;
     }
     if (p === "reports") {
-      if (section === "analytics") return s === "analytics" || t === "analytics";
-      return s !== "analytics" && t !== "analytics";
+      if (section === "station-report") return reportSections.has(s) || t === "analytics";
+      return !reportSections.has(s) && t !== "analytics";
     }
     if (p === "settings") {
       if (tab === "users") return t === "users";
@@ -809,8 +1108,16 @@ function findActiveNavEntry(entries, state) {
   });
 }
 
-async function render() {
+async function render({preserveScroll=false}={}) {
+  const restoreDeviceTab = !preserveScroll && !!document.activeElement?.closest('.device-workspace-tabs > button');
+  if (!preserveScroll) closeSidePanel();
   try { sessionStorage.setItem(scopeKey(), state.site); } catch { /* Nonessential preference only. */ }
+  const scopeEntry = {user: state.me.user.id, site: state.site, plantReturn: state.plantReturn || null};
+  const priorScope = history.state?.solarOne;
+  if (priorScope?.user !== scopeEntry.user || priorScope?.site !== scopeEntry.site ||
+      priorScope?.plantReturn !== scopeEntry.plantReturn) {
+    history.replaceState({...history.state, solarOne: scopeEntry}, '');
+  }
   $(".skip-link").textContent = l("Tới nội dung chính", "Skip to content");
   const epoch = ++state.epoch;
   document.documentElement.lang = language;
@@ -820,22 +1127,37 @@ async function render() {
   nav.setAttribute("aria-label", l("Điều hướng chính", "Main navigation"));
   const entries = navigation();
   const active = findActiveNavEntry(entries, state);
-  entries.forEach((entry) => {
+  const schedulePeriod = isScheduledPeriod(state);
+  const scheduleList = state.page === 'reports' && state.section === 'report-schedules';
+  const privateSchedules = scheduleList || schedulePeriod;
+  const groups = new Map([
+    [0, l('Giám sát', 'Monitoring')],
+    [5, l('Vận hành', 'Operations')],
+    [13, l('Quản trị', 'Administration')],
+  ]);
+  entries.forEach((entry, index) => {
+    if (groups.has(index)) nav.append(e('span', groups.get(index), 'sidebar-group-name'));
     const [page, section, tab, label, symbol] = entry;
     const selected = entry === active;
     const b = btn("", () => go(page, tab, section), selected ? "active" : "");
-    add(b, icon(symbol), e("span", label));
+    add(b, icon(symbol), e("span", label, 'sidebar-nav-label'));
+    b.setAttribute('aria-label', label);
+    b.title = label;
     if (selected) b.setAttribute("aria-current", "page");
     nav.append(b);
   });
   const scope = select(
-    [["", t("all")], ...state.fleet.sites.map((s) => [s.id, siteScopeLabel(s)])],
+    [["", t("all")], ...siteScopeOptions()],
     state.site,
   );
   scope.setAttribute("aria-label", l("Phạm vi nhà máy", "Plant scope"));
+  scope.onblur = () => queueMicrotask(updateScopeOptions);
   scope.onchange = () =>
     run(async () => {
+      if (scope.value === state.site) return;
+      history.pushState(null, '', location.hash || '#'+routeHash());
       state.site = scope.value;
+      delete state.plantReturn;
       await render();
     });
   const content = e("section");
@@ -843,28 +1165,28 @@ async function render() {
   content.tabIndex = -1;
   const headings = {
     overview: l(
-      "Nhìn toàn cảnh. Biết việc cần làm.",
-      "See the whole picture. Know what needs attention.",
+      "Sản lượng, tình trạng dữ liệu và cảnh báo theo nhà máy.",
+      "Generation, data status and alerts by plant.",
     ),
     plants: l(
       "Quản lý nhà máy và khách hàng tập trung.",
       "Manage your plants and customers in one place.",
     ),
     topology: l(
-      "Sơ đồ đơn tuyến điện, phân bổ chuỗi PV và kiểm định đấu nối.",
-      "Single-line electrical diagram, string mapping and grid checks.",
+      "Xem thiết bị, phân cấp và các kết nối đã khai báo.",
+      "Explore equipment, reported hierarchy and recorded connections.",
     ),
     devices: l(
-      "Thiết bị, dữ liệu và đường kết nối rõ ràng.",
-      "Equipment, readings and connections at a glance.",
+      "Xem số đo, tình trạng và kết nối theo thiết bị.",
+      "Review readings, status and connections by device.",
     ),
     operations: l(
       "Thiết lập có kiểm tra. Kết quả có truy vết.",
       "Review settings and track their outcomes.",
     ),
     incidents: l(
-      "Từ ghi nhận tới xử lý, trong một luồng công việc.",
-      "From first report to resolution in one workflow.",
+      "Báo động từ hãng và sự cố nội bộ.",
+      "Vendor alarms and internal incidents.",
     ),
     reports: l(
       "Dữ liệu có nguồn, đúng đơn vị và thời gian.",
@@ -885,11 +1207,14 @@ async function render() {
     'operations/schedule-plans': l('Kiểm tra lịch theo thiết bị','Equipment schedule checks'),
     'devices/network_profile': l('Bộ thu thập & mạng','Collectors & network'),
     'devices/document': l('Tài liệu thiết bị','Equipment documents'),
+    'devices/firmware_request': l('Yêu cầu nâng cấp phần mềm','Firmware requests'),
     'incidents/playbooks': l('Hướng dẫn xử lý sự cố','Incident playbooks'),
     'incidents/sla': l('Thời hạn phản hồi & xử lý','Response & resolution targets'),
     'settings/main/site_config': l('Cấu hình nhà máy','Plant settings'),
     'settings/main/device_onboarding': l('Liên kết thiết bị mới','Link new equipment'),
     'settings/main/security': l('Nhật ký bảo mật','Security journal'),
+    'settings/main/maps': l('Bản đồ', 'Maps'),
+    'reports/report-schedules': l('Lịch báo cáo','Report schedules'),
     'settings/source_policy': l('Chính sách nguồn dữ liệu','Data source policies'),
     'settings/notification_policy': l('Chính sách thông báo','Notification policies'),
   }[state.page+'/'+state.section+(state.section==='main'&&state.tab?'/'+state.tab:'')];
@@ -898,13 +1223,30 @@ async function render() {
     : ownsDataWorkspaceRoute(state)
       ? l("Dữ liệu & kết nối", "Data & connections")
       : active?.[3] || t(state.page));
+  const streamStatus = e('span', '', 'stream-status muted small');
+  updateStreamLabel(streamStatus, state.streamStatus);
   document.title = `${heading} · SolarOne`;
   const reportsAnalyticsPage =
-    state.page === "reports" && state.section === "analytics";
+    state.page === "reports" && reportSections.has(state.section);
   const maintenancePage =
     state.page === "incidents" &&
     (state.section === "health" || maintenanceSections.has(state.section));
-  const description = accountPage
+  const usersPage = state.page === 'settings' && state.tab === 'users';
+  const specificDescription = state.page === 'reports' && state.section === 'report-schedules'
+    ? l('Theo dõi các kỳ tuần và tháng đã khép.','Track closed weekly and monthly reporting periods.')
+    : state.page === 'plants' && state.section === 'map'
+    ? l('Theo dõi vị trí và tình trạng nhà máy trên bản đồ.','Explore plant locations and operating status on the map.')
+    : usersPage
+      ? l('Quản lý thành viên và phạm vi truy cập.','Manage team members and their access.')
+      : ownsDataWorkspaceRoute(state)
+        ? l('Theo dõi kết nối, nguồn dữ liệu và các lần đồng bộ.','Review connections, data sources and synchronization.')
+        : state.page === 'operations' && state.tab === 'schedules'
+          ? l('Tạo lịch vận hành và kiểm tra trước khi triển khai.','Plan operating schedules and review before deployment.')
+          : state.page === 'operations' && state.tab === 'journal'
+            ? l('Theo dõi thao tác và kết quả theo từng thiết bị.','Track actions and outcomes for each device.')
+            : state.page === 'operations' && state.tab === 'rules'
+              ? l('Thiết lập quy tắc và đánh giá các phương án vận hành.','Define rules and evaluate operating scenarios.') : null;
+  const description = specificDescription || (accountPage
     ? l(
         "Quản lý các tài khoản đám mây của hãng, thông tin xác thực và quyền truy cập để đồng bộ dữ liệu về SolarOne.",
         "Manage vendor cloud accounts, credentials and access to synchronize data with SolarOne.",
@@ -916,61 +1258,29 @@ async function render() {
         )
       : reportsAnalyticsPage
         ? l(
-            "Trung tâm báo cáo & phân tích hiệu suất năng lượng, tài chính EVN và chỉ số ESG.",
-            "Reports & analytics center for solar energy, EVN tariffs and ESG metrics.",
+            "Phân tích và so sánh dữ liệu vận hành giữa các nhà máy, thiết bị.",
+            "Analyze and compare operating data across plants and equipment.",
           )
-        : headings[state.page];
+        : headings[state.page]);
+  const plantWorkspace = state.site && state.page === 'overview';
+  const clearScope = state.site && !plantWorkspace && !usersPage && !privateSchedules
+    ? btn(l("Xem tất cả nhà máy", "Show all plants"), showAllPlants, 'link workspace-clear-scope') : null;
   const wrapper = div(
-    "content-wrap" + (state.site && state.page === 'overview' ? ' site-content-wrap' : ''),
-    div(
-      "breadcrumb",
-      e("span", t(state.page)),
-      e("span", "›"),
-      e(
-        "strong",
-        accountPage
-          ? heading
-          : state.site
-            ? siteName(state.site)
-            : l("Không gian vận hành", "Operations workspace"),
-      ),
-    ),
-    div(
+    "content-wrap" + (plantWorkspace ? ' site-content-wrap' : ''),
+    plantWorkspace ? null : div(
       "page-heading",
-      div("", e("h1", heading), p(description)),
-      div('row', accountPage
+      div("workspace-title-group", div("workspace-title-symbol",icon(active?.[4] || 'plant')),
+        div("page-title", e("h1", heading), description ? p(description, 'page-description') : null)),
+      div('row workspace-page-actions', accountPage
         ? btn(l("Hướng dẫn kết nối", "Connection guide"), settingsMenu)
         : btn(l("Cập nhật", "Refresh"), refresh),
-          admin() ? btn(l('Lấy số liệu mới nhất', 'Fetch latest readings'), refreshReadings, 'primary') : null),
+          admin() && !usersPage && !privateSchedules ?
+            btn(l('Lấy số liệu mới nhất', 'Fetch latest readings'), refreshReadings, 'primary') : null,
+          clearScope),
     ),
   );
-  if (state.site)
-    wrapper.append(
-      div(
-        "scope-banner",
-        e("b", siteName(state.site)),
-        state.page === 'overview' && admin() ? btn(l('Lấy số liệu mới nhất', 'Fetch latest readings'), refreshReadings, 'primary') : null,
-        btn(l("Xem tất cả nhà máy", "Show all plants"), async () => {
-          state.site = "";
-          await render();
-        }),
-      ),
-    );
-  add(
-    wrapper,
-    content,
-    div(
-      "footer",
-      e("span", "SolarOne · 0.2.0"),
-      e(
-        "span",
-        l(
-          "“—” là chưa biết · Không có dữ liệu mô phỏng trong vận hành",
-          "“—” means unknown · No simulated operational data",
-        ),
-      ),
-    ),
-  );
+  wrapper.dataset.workspacePage = state.page;
+  wrapper.append(content);
   const menu = btn('', () => {
     const opened = $('.shell').classList.toggle('nav-open');
     menu.setAttribute('aria-expanded', String(opened));
@@ -980,29 +1290,49 @@ async function render() {
   menu.setAttribute('aria-controls', nav.id);
   menu.setAttribute('aria-expanded', 'false');
   nav.onkeydown = event => {
-    if (event.key === 'Escape') { $('.shell').classList.remove('nav-open'); menu.setAttribute('aria-expanded', 'false'); menu.focus(); }
+    if (event.key === 'Escape' && matchMedia('(max-width: 760px)').matches) {
+      $('.shell').classList.remove('nav-open'); menu.setAttribute('aria-expanded', 'false'); menu.focus();
+    }
   };
-  $("#root").replaceChildren(
-    div(
-      "shell",
-      add(
-        e("aside", "", "sidebar"),
-        brand(),
-
-        nav,
-        div(
-          "sidebar-bottom",
-          e("b", state.me.user.id),
-          p(t(state.me.user.role)),
-          btn(l("Đăng xuất", "Sign out"), logout),
-        ),
-      ),
+  // This local layout action keeps the mounted content, filters and focus intact.
+  // It does not use the async action wrapper that temporarily disables controls.
+  const collapseSidebar = e('button', '', 'sidebar-collapse-toggle');
+  collapseSidebar.type = 'button';
+  collapseSidebar.setAttribute('aria-controls', 'workspace-sidebar');
+  function updateSidebarToggle(collapsed) {
+    const label = collapsed ? l('Mở rộng thanh điều hướng', 'Expand sidebar') :
+      l('Thu gọn thanh điều hướng', 'Collapse sidebar');
+    collapseSidebar.setAttribute('aria-label', label);
+    collapseSidebar.setAttribute('aria-expanded', String(!collapsed));
+    collapseSidebar.title = label;
+    collapseSidebar.replaceChildren(icon('chevronRight'));
+  }
+  updateSidebarToggle(sidebarCollapsed());
+  collapseSidebar.onclick = () => {
+    if (matchMedia('(max-width: 760px)').matches) return;
+    const collapsed = !sidebarCollapsed();
+    rememberSidebar(collapsed);
+    nextShell.classList.toggle('sidebar-collapsed', collapsed);
+    updateSidebarToggle(collapsed);
+  };
+  const signOut = btn('', logout);
+  signOut.append(icon('power'), e('span', l('Đăng xuất', 'Sign out')));
+  signOut.setAttribute('aria-label', l('Đăng xuất', 'Sign out'));
+  signOut.title = l('Đăng xuất', 'Sign out');
+  const sidebar = add(e('aside', '', 'sidebar'), div('sidebar-heading', brand(), collapseSidebar), nav,
+    div('sidebar-bottom', div('sidebar-account', e('b', state.me.user.id), p(t(state.me.user.role))), signOut));
+  sidebar.id = 'workspace-sidebar';
+  const nextShell = div(
+      "shell" + (sidebarCollapsed() ? ' sidebar-collapsed' : ''),
+      sidebar,
       div(
         "main",
         add(
           e("header", "", "topbar"),
           menu,
-          div("scope", scope),
+          div("scope", privateSchedules ? e('span', schedulePeriod
+            ? l('Nhà máy trong lịch', 'Plants in schedule')
+            : l('Lịch của tài khoản', 'Account schedules'), 'badge gray') : scope),
           (() => {
             const b = btn("", () => globalSearch(), "search-trigger");
             add(
@@ -1011,8 +1341,8 @@ async function render() {
               e(
                 "span",
                 l(
-                  "Tìm nhà máy, thiết bị, cảnh báo…",
-                  "Search plants, devices, alerts…",
+                  "Tìm màn hình hoặc thiết bị…",
+                  "Find a page or device…",
                 ),
               ),
             );
@@ -1020,6 +1350,8 @@ async function render() {
               "aria-label",
               l("Tìm kiếm toàn hệ thống", "Search workspace"),
             );
+            b.setAttribute('aria-keyshortcuts', '/');
+            b.append(e('kbd', '/', 'workspace-search-key'));
             return b;
           })(),
           (() => {
@@ -1037,13 +1369,7 @@ async function render() {
             );
             return b;
           })(),
-          e(
-            "span",
-            state.streamStatus === "CONNECTED"
-              ? l("Đã kết nối cập nhật màn hình", "Screen updates connected")
-              : l("Kết nối cập nhật", "Update connection"),
-            "stream-status muted small",
-          ),
+          streamStatus,
           languagePicker(),
           div("avatar", e("span", state.me.user.id.slice(0, 2).toUpperCase())),
           div(
@@ -1051,26 +1377,22 @@ async function render() {
             e("b", state.me.user.id),
             e("span", t(state.me.user.role), "muted"),
           ),
-          btn(
-            icon("chevronDown"),
-            () =>
-              showDialog(
-                l("Tài khoản", "Account"),
-                p(state.me.user.id),
-                btn(l("Đăng xuất", "Sign out"), logout),
-              ),
-            "icon-button",
-          ),
+          btn(icon("chevronDown"), accountMenu, "icon-button"),
         ),
         wrapper,
       ),
-    ),
-  );
-  $(".topbar>button:last-child").setAttribute(
+    );
+  const deviceNav = state.page === 'devices' ? deviceWorkspaceNavigation({state, e, go}) : null;
+  const progress = e("div", l("Đang tải…", "Loading…"), "progress-loading");
+  add(content, deviceNav, progress);
+  if (!preserveScroll) {
+    $("#root").replaceChildren(nextShell);
+    if (restoreDeviceTab) deviceNav?.querySelector('[aria-pressed="true"]')?.focus({preventScroll: true});
+  }
+  nextShell.querySelector(".topbar>button:last-child").setAttribute(
     "aria-label",
     l("Menu tài khoản", "Account menu"),
   );
-  content.append(e("div", l("Đang tải…", "Loading…"), "progress-loading"));
   const views = {
     overview,
     plants: plantsView,
@@ -1082,7 +1404,7 @@ async function render() {
     settings: settingsView,
   };
   try {
-    const suite = createWorkbench({
+    const ui = {
       state,
       e,
       add,
@@ -1116,28 +1438,70 @@ async function render() {
       toast,
       go,
       scheduleForm,
-    });
-    const view = await suite.wrap(state.page, views[state.page]);
-    if (epoch === state.epoch) content.replaceChildren(view);
+    };
+    // The Devices strip owns its navigation. The workbench still owns the
+    // legacy records and their existing authorization and editing actions.
+    const suite = createWorkbench({...ui, tabs: deviceNav ? () => null : tabs});
+    let view = await suite.wrap(state.page, views[state.page]);
+    if (deviceNav && epoch === state.epoch) {
+      view = renderDeviceRecords(ui, view);
+      if (state.section === 'main' && state.tab === 'firmware') {
+        view.append(btn(l('Yêu cầu nâng cấp phần mềm', 'Firmware requests'),
+          () => go('devices', '', 'firmware_request'), 'secondary'));
+      }
+    }
+    if (epoch === state.epoch) {
+      if(preserveScroll&&(document.hidden||expandedPanel()||document.querySelector('dialog[open]')||document.activeElement?.matches('input,select,textarea'))){
+        livePending=true;return;
+      }
+      if (preserveScroll) {
+        const chart = document.querySelector('.plant-device-history[data-chart-scope]');
+        const nextChart = view.querySelector('.plant-device-history[data-chart-scope]');
+        if (chart && nextChart && chart.dataset.chartScope === nextChart.dataset.chartScope) {
+          nextChart.replaceWith(chart);
+        }
+      }
+      progress.replaceWith(view);
+      revealActiveTabs(content);
+      if(preserveScroll){
+        // Keep the old layout mounted during async reads: a loading placeholder
+        // would collapse the page and clamp the user's scroll position.
+        const currentScroll={left:window.scrollX,top:window.scrollY};
+        nextShell.classList.toggle('sidebar-collapsed', sidebarCollapsed());
+        updateSidebarToggle(sidebarCollapsed());
+        $("#root").replaceChildren(nextShell);
+        window.scrollTo({...currentScroll,behavior:'instant'});
+      }
+    }
   } catch (err) {
-    if (epoch === state.epoch)
-      content.replaceChildren(
+    if (epoch === state.epoch){
+      if(preserveScroll){toast(l('Chưa cập nhật được màn hình: ','Screen update unavailable: ')+err.message);return;}
+      progress.replaceWith(
         empty(
           l("Chưa tải được trang", "Could not load this page"),
           err.message,
           btn(l("Thử lại", "Try again"), render),
         ),
       );
+    }
   }
 }
 async function logout() {
+  ++loadRequest;
   try { sessionStorage.removeItem(scopeKey()); } catch { /* Nonessential preference only. */ }
   restoredScopeFor = null;
   live.stop();
   await api("/logout", {});
   state.me = null;
   state.csrf = "";
+  history.replaceState(null, "");
   state.site = "";
+  delete state.plantEquipmentFilters;
+  delete state.deviceDocumentPreferences;
+  delete state.plantReturn;
+  delete state.fleetDirectory;
+  delete state.scheduleViewId;
+  delete state.scheduleCompileId;
   showLogin();
 }
 
@@ -1150,27 +1514,30 @@ async function overview() {
       (r) => !["resolved", "closed"].includes(r.status),
     );
   const root = div(
-    "stack",
+    "stack fleet-overview",
     kpis([
-      ["⌂", t("plants"), number(sites().length, 0)],
-      ["▤", t("devices"), number(ds.length, 0)],
-      ["△", l("Sự cố đang mở", "Open incidents"), number(open.length, 0)],
+      ["⌂", t("plants"), number(sites().length, 0), () => go("plants")],
+      ["▤", t("devices"), number(ds.length, 0), () => go("devices")],
+      ["△", l("Sự cố đang mở", "Open incidents"), number(open.length, 0), () => go("overview", "", "inbox")],
       [
         "◷",
         l("Cần kiểm tra dữ liệu", "Readings need attention"),
-        number(ds.filter((d) => d.stale || !d.online).length, 0),
+        number(ds.filter(d => d.online === false ||
+          ((d.stale || d.online !== true) &&
+            !(vendorReceiptFresh(d.collection_receipt) && d.collection_receipt.has_values))).length, 0),
+        () => go('reports', 'diagnostics'),
       ],
     ]),
   );
-  for (const site of sites().filter(site => site.vendor_report)) {
-    const {reportedSummary} = await import('./vendor-report.js');
-    root.append(card(site.name || site.id,
-      reportedSummary({div,e,p,badge}, site.vendor_report),
-      btn(l('Mở tổng quan nhà máy', 'Open plant overview'), () => {
-        state.site = site.id; go('overview', 'overview', 'main');
-      }, 'primary')));
-  }
+  const directoryUI = {state, e, div, p, btn, badge, field, input, select, table,
+    card, showDialog, closeDialog, notice, api, refresh};
+  const directory = fleetPlantDirectory(directoryUI, state.fleet, open, {
+    openPlant, readFleet: readDirectoryFleet,
+    addPlant: admin() ? () => openPlantWizard(directoryUI, refresh) : null,
+  });
+  root.prepend(directory);
   const next = card(l("Bắt đầu vận hành", "Get started"));
+  next.classList.add('overview-setup');
   [
     [
       l("Kết nối tài khoản hãng", "Connect vendor accounts"),
@@ -1196,11 +1563,10 @@ async function overview() {
       ),
       "devices",
     ],
-  ].forEach(([title, desc, page], i) =>
+  ].forEach(([title, desc, page]) =>
     next.append(
       div(
         "step",
-        e("span", String(i + 1), "index"),
         div(
           "",
           btn(title, () => go(page), "link"),
@@ -1210,6 +1576,7 @@ async function overview() {
     ),
   );
   const alerts = card(l("Việc cần chú ý", "Needs attention"));
+  alerts.classList.add('overview-attention');
   if (open.length)
     alerts.append(
       ...open.slice(0, 5).map((r) =>
@@ -1226,22 +1593,24 @@ async function overview() {
     );
   else
     alerts.append(
-      p(
-        l(
-          "Chưa có sự cố được ghi nhận. Đây không phải kết luận tất cả thiết bị đều bình thường.",
-          "No incidents recorded. This does not establish that all devices are healthy.",
-        ),
-      ),
+      div('overview-quiet-state', icon('check'),
+        e('strong', l('Chưa có sự cố được ghi nhận', 'No incidents recorded')),
+        p(l('Theo các bản ghi hiện có.', 'Based on available records.'))),
+      add(e('details', '', 'overview-attention-note'),
+        e('summary', l('Phạm vi kiểm tra', 'Monitoring coverage')),
+        p(l('Chưa có sự cố được ghi nhận. Đây không phải kết luận tất cả thiết bị đều bình thường.',
+          'No incidents recorded. This does not establish that all devices are healthy.'))),
       btn(
         l("Mở trung tâm sự cố →", "Open incident center →"),
         () => go("incidents"),
         "link",
       ),
     );
-  root.append(div("grid", next, alerts));
-  root.append(
-    card(l("Danh mục nhà máy", "Plant portfolio"), plantTable(sites())),
-  );
+  const setup = e('details', '', 'workspace-disclosure overview-setup-disclosure');
+  setup.open = !sites().length;
+  setup.append(e('summary', l('Thiết lập & kiểm tra hệ thống', 'System setup & checks')), next);
+  if (sites().length) root.append(alerts, setup);
+  else root.append(setup, alerts);
   return root;
 }
 
@@ -1269,6 +1638,8 @@ async function renderSiteOverview(siteId) {
     showDialog,
     closeDialog,
     refresh,
+    refreshReadings,
+    showAllPlants,
     render,
     empty,
     admin,
@@ -1293,41 +1664,6 @@ async function renderSiteOverview(siteId) {
   return await renderSiteOverviewWorkspace(ctx, siteId);
 }
 
-function plantTable(rows) {
-  return searchable(
-    [
-      t("name"),
-      t("customer"),
-      t("vendor"),
-      t("capacity"),
-      t("devices"),
-      t("details"),
-    ],
-    rows,
-    (s) => [
-      btn(
-        s.name,
-        async () => {
-          state.site = s.id;
-          state.tab = "overview";
-          await go("overview");
-        },
-        "link",
-      ),
-      s.customer || "—",
-      s.vendor || t("MANUAL"),
-      number(s.capacity_kwp),
-      number(state.fleet.devices.filter((d) => d.site_id === s.id).length, 0),
-      admin()
-        ? btn(l("Thông tin", "Profile"), () => siteForm(s))
-        : btn(t("details"), async () => {
-            state.site = s.id;
-            state.tab = "overview";
-            await go("overview");
-          }),
-    ],
-  );
-}
 async function plantsView() {
   if (state.section === "map") {
     return await renderGisMapWorkspace({
@@ -1381,6 +1717,7 @@ async function plantsView() {
     tabs,
     form,
     api,
+    readFleet: readDirectoryFleet,
     download,
     showDialog,
     closeDialog,
@@ -1389,6 +1726,7 @@ async function plantsView() {
     admin,
     operator,
     go,
+    openPlant,
     siteName,
     sites,
     siteForm,
@@ -1396,6 +1734,7 @@ async function plantsView() {
 }
 async function topologyView() {
   return await renderTopologyWorkspace({
+    deviceDetail,
     state,
     e,
     add,
@@ -1459,7 +1798,7 @@ function siteForm(site) {
     await api(site ? `/sites/${site.id}/profile` : "/sites", body);
     closeDialog();
     await refresh();
-    toast(l("Đã lưu nhà máy.", "Plant saved."));
+    toast(l("Đã lưu nhà máy.", "Plant saved."), "success");
   });
   f.finish(
     div(
@@ -1511,18 +1850,93 @@ async function devicesView() {
     deviceDetail,
   });
 }
-async function deviceDetail(id, tab = "data") {
-  const info = await api("/devices/" + id),
+let deviceDialogRequest = 0;
+async function deviceDetail(id, tab = 'data') {
+  const request = ++deviceDialogRequest;
+  const context = [state.me?.user?.id, state.site, state.page, state.section, state.tab];
+  const sameContext = () => context.every((value, index) =>
+    value === [state.me?.user?.id, state.site, state.page, state.section, state.tab][index]);
+  const dialog = $('#dialog');
+  let mount = dialog.open && $('#dialog-content > .device-dialog-content');
+  const switching = mount?.dataset?.deviceId === id;
+  if (!switching) {
+    mount = div('device-dialog-content');
+    mount.dataset.deviceId = id;
+    const knownDevice = state.fleet.devices.find(device => device.id === id);
+    showDialog(knownDevice?.name || knownDevice?.vendor_id || l('Thiết bị', 'Equipment'), mount);
+  }
+  const current = () => request === deviceDialogRequest && sameContext() && dialog.open && mount.isConnected;
+  const progress = e('p', l('Đang đọc thiết bị…', 'Loading equipment…'), 'device-dialog-progress');
+  progress.setAttribute('role', 'status');
+  mount.querySelector('.device-dialog-progress')?.remove();
+  mount.querySelector('.device-dialog-error')?.remove();
+  mount.prepend(progress);
+  mount.setAttribute('aria-busy', 'true');
+  try {
+    const result = await loadDeviceWorkspace(id, tab, current);
+    if (!result || !current()) return;
+    const {workspace, title} = result;
+    $('#dialog-title').textContent = title;
+    mount.replaceChildren(workspace);
+    if (switching) workspace.querySelector('[role="tab"][aria-selected="true"]')?.focus({preventScroll:true});
+  } catch (error) {
+    if (!current()) return;
+    const retry = div('notice warning device-dialog-error',
+      p(error.message || l('Không đọc được thiết bị.', 'Could not load equipment.')),
+      btn(l('Thử lại', 'Retry'), () => deviceDetail(id, tab), 'secondary'));
+    retry.setAttribute('role', 'alert');
+    if (readingAccessRevoked(error)) mount.replaceChildren(retry);
+    else mount.prepend(retry);
+  } finally {
+    if (current()) {
+      progress.remove();
+      mount.removeAttribute('aria-busy');
+    }
+  }
+}
+
+async function loadDeviceWorkspace(id, tab, current) {
+  const info = await api("/devices/" + encodeURIComponent(id)),
     d = info.device;
-  const root = div(
-    "stack",
-    div(
-      "row",
-      e("b", d.name || d.vendor_id, "device-title"),
-      badge(d.identity.vendor, "blue"),
-      status(d.last_seen && d.online != null ? (d.online ? "online" : "offline") : "UNKNOWN"),
-    ),
-  );
+  if (!current()) return null;
+  const entry = equipmentCatalog(state.fleet.devices, state.fleet.sites).find(item => item.device.id === id);
+  const title = entry?.title || d.name || d.vendor_id;
+  const reported = reportedIdentity({div, e, p}, info.reported_information);
+  const identityDetails = e('details', '', 'device-identity-details');
+  identityDetails.append(e('summary', l('Thông tin từ hãng', 'Vendor information')), reported.root);
+  identityDetails.hidden = !reported.root.childElementCount;
+  let currentInformation = info;
+  const openInformation = (next = currentInformation) => {
+    if (!next || !root.isConnected) return;
+    const currentTitle = equipmentCatalog(state.fleet.devices, state.fleet.sites)
+      .find(item => item.device.id === id)?.title || title;
+    openEquipmentMetadata({div, e, btn, api}, next,
+      {name: currentTitle, plant: siteName(next.device.site_id)});
+  };
+  const informationButton = btn(l('Thông tin cơ bản', 'Basic information'), () => openInformation(),
+    'secondary equipment-info-trigger');
+  const updateInformation = next => {
+    currentInformation = next;
+    informationButton.disabled = !next;
+    reported.update(next?.reported_information);
+    identityDetails.hidden = !reported.root.childElementCount;
+    if (!next) closeSidePanel();
+  };
+  const report = d.type === 'INVERTER' && tab === 'data' ? btn(l('Mở báo cáo biến tần', 'Open inverter report'), () => {
+    if (!root.isConnected || !state.fleet.sites.some(site => site.id === d.site_id)) return;
+    closeDialog();
+    state.site = d.site_id;
+    state.inverterReportCenter = {mode:'operation', subject:id};
+    return go('reports', '', 'inverter-report');
+  }, 'secondary') : null;
+  const root = div('stack device-detail-workspace',
+    div('device-detail-heading',
+      div('row-wrap device-detail-context',
+        p([siteName(d.site_id), d.vendor_id].filter(Boolean).join(' · '), 'small muted'),
+        badge(d.identity.vendor, 'blue'),
+        status(d.last_seen && d.online != null ? (d.online ? 'online' : 'offline') : 'UNKNOWN')),
+      div('row-wrap device-detail-heading-actions', informationButton, report)));
+
   root.append(
     tabs(
       [
@@ -1538,21 +1952,42 @@ async function deviceDetail(id, tab = "data") {
     ),
   );
   if (tab === "data") {
+    const encodedId = encodeURIComponent(id);
+    const readHistory = () => api('/devices/' + encodedId + '/history');
     const load = async () => {
       const [monitoring, history] = await Promise.all([
-        api('/journal/realtime/' + encodeURIComponent(id)),
-        api('/devices/' + encodeURIComponent(id) + '/history'),
+        api('/journal/realtime/' + encodedId),
+        readHistory().catch(error => {
+          if (readingAccessRevoked(error)) throw error;
+          return null;
+        }),
       ]);
       return {monitoring, history};
     };
     const initial = await load();
+    if (!current()) return null;
     const renderReadings = (info, {monitoring, history}) => {
       const d = info.device, readings = div('stack device-live-details');
       readings.append(energyFlowCard({ e, div, p, btn, card, badge }, monitoring.energy_flow, target => {
         if (target === 'control') deviceDetail(id, 'control');
         else { closeDialog(); state.site = d.site_id; go('overview', target, 'main'); }
-      }));
-      readings.append(deviceHistoryPanel({e,div,p,card,select,field,table}, history.samples || []));
+      }, {deviceScope:true, loadSnapshot: async () => (await api('/journal/realtime/' + encodeURIComponent(id))).energy_flow || {}}));
+      const historyView = data => deviceHistoryPanel({e,div,p,card,select,field,table}, data.samples || []);
+      if (history) readings.append(historyView(history));
+      else {
+        const failure = div('notice warning device-history-unavailable');
+        failure.append(p(l('Chưa tải được lịch sử thiết bị.', 'Equipment history could not be loaded.')),
+          btn(l('Thử lại lịch sử', 'Retry history'), async () => {
+            try {
+              const result = await readHistory();
+              if (failure.isConnected) failure.replaceWith(historyView(result));
+            } catch (error) {
+              if (readingAccessRevoked(error) && root.isConnected) closeDialog();
+              throw error;
+            }
+          }, 'secondary'));
+        readings.append(failure);
+      }
       readings.append(
         div(
           "grid",
@@ -1580,7 +2015,10 @@ async function deviceDetail(id, tab = "data") {
           ),
         ),
       );
-      readings.append(
+      const technicalReadings = e('details', '', 'device-technical-disclosure');
+      technicalReadings.append(e('summary', l('Bảng dữ liệu kỹ thuật đã lưu', 'Stored technical readings')),
+        p(l('Dành cho đối chiếu nguồn và chất lượng; không đồng nghĩa số đo hiện tại.',
+          'For source and quality inspection; these are not necessarily current readings.'), 'field-help'),
         card(
           l("Thông số mới nhất", "Latest readings"),
           info.latest.samples.length
@@ -1603,6 +2041,7 @@ async function deviceDetail(id, tab = "data") {
             : p(t("noData")),
         ),
       );
+      readings.append(technicalReadings);
       readings.append(
         raw(
           l("Chi tiết dữ liệu gốc", "Native data details"),
@@ -1611,8 +2050,10 @@ async function deviceDetail(id, tab = "data") {
       );
       return readings;
     };
-    root.append(deviceLiveMonitor({e,div,p,card,field,input,select,table,badge,fact,btn,api}, info, id,
-      {initial, load, render: renderReadings}));
+    root.append(deviceLiveMonitor({state,go,closeDialog,e,div,p,card,field,input,select,table,badge,fact,btn,api,deviceDetail}, info, id,
+      {initial, load, name: title, render: renderReadings, onSnapshot: updateInformation,
+        openInformation,
+        chart: deviceVendorChart({e,div,card,field,api}, id, {siteId: info.device?.site_id, autoLoad:true})}));
   } else if (tab === "history") {
     const result = await api("/devices/" + id + "/history");
     root.append(
@@ -1649,6 +2090,15 @@ async function deviceDetail(id, tab = "data") {
       ),
     );
   } else if (tab === "native") {
+    const inspect = btn(l('Danh mục cấu hình từ hãng', 'Vendor settings catalogue'), () => {
+      openSidePanel({div, e, btn}, l('Danh mục cấu hình từ hãng', 'Vendor settings catalogue'),
+        configurationInspection({div, e, p, btn, table, api}, id, 'inverter', result => {
+          if (currentInformation && root.isConnected) updateInformation(
+            {...currentInformation, reported_information: result});
+        }, d));
+    }, 'secondary');
+    inspect.prepend(icon('sliders'));
+    root.append(div('row device-native-actions', inspect));
     root.append(
       nativeDevice(
         { div, p, card, tabs, table, badge, btn, notice, controlForm, principal: state.me.user },
@@ -1656,36 +2106,16 @@ async function deviceDetail(id, tab = "data") {
       ),
     );
   } else if (tab === "documents") {
-    root.append(
-      card(
-        l("Tài liệu adapter", "Adapter documentation"),
-        ...info.adapter.documentation
-          .filter((doc) => doc.url.startsWith("https://"))
-          .map((doc) => {
-            const link = e("a", doc.title);
-            link.href = doc.url;
-            link.target = "_blank";
-            link.rel = "noopener noreferrer";
-            return link;
-          }),
-        p(
-          l(
-            "Tài liệu tham khảo không thay thế nghiệm thu cấu hình của thiết bị này.",
-            "Reference documentation does not replace this device's acceptance record.",
-          ),
-        ),
-      ),
-    );
+    root.append(vendorDocumentation({e,div,p,btn,api},id));
   } else if (tab === "alarms") {
-    const output = div("stack");
-    root.append(
-      notice(
-        "Cảnh báo do hãng trả về được giữ riêng với phiếu xử lý nội bộ. Chỉ đọc dữ liệu, không xóa lỗi thiết bị.",
-        "Vendor alarms are separate from internal incidents. Reading them does not clear device faults.",
-      ),
-    );
-    if (info.adapter.features.includes("alarms"))
-      root.append(
+    const vendorAlarms = div('device-vendor-alarm-history',
+      vendorAlarmHistory({state,div,e,p,btn,input,select,field,table,api,card,operator,form,
+        showDialog,closeDialog,siteSelect,go}, id, {fixedDevice:true}));
+    root.append(vendorAlarms);
+    if (info.adapter.features.includes('alarms')) {
+      const output = div('stack');
+      const nativeAlarms = e('details', '', 'reading-details device-native-alarm-history');
+      nativeAlarms.append(e('summary', l('Dữ liệu báo động gốc', 'Native alarm data')),
         btn(
           l("Đọc cảnh báo 24 giờ", "Read last 24 hours of alarms"),
           async () => {
@@ -1701,66 +2131,20 @@ async function deviceDetail(id, tab = "data") {
               ),
             );
           },
-          "primary",
-        ),
-      );
-    else
-      root.append(
-        p(
-          l(
-            "Adapter này chưa có hợp đồng đọc cảnh báo được triển khai. Có thể ghi nhận sự cố thủ công trong Sự cố & bảo trì.",
-            "This adapter does not yet implement an alarm contract. Record an internal incident in Incidents & maintenance.",
-          ),
-        ),
-      );
-    root.append(output);
+          'secondary',
+        ), output);
+      root.append(nativeAlarms);
+    }
   } else if (tab === "control") {
-    root.append(
-      notice(
-        "Mỗi mục được kiểm tra theo model, firmware, logger, quyền truy cập và khả năng đọc lại. Tài khoản cloud kết nối thành công chưa mở khóa điều khiển.",
-        "Each action is checked against the model, firmware, logger, permissions and readback. A connected cloud account does not unlock control.",
-      ),
-    );
-    root.append(
-      table(
-        [
-          l("Mục đích vận hành", "Operating intent"),
-          t("status"),
-          l("Điều kiện", "Prerequisite"),
-          l("Thiết lập", "Configure"),
-        ],
-        info.capabilities.map((c) => [
-          t(c.intent),
-          status(c.state),
-          l(
-            "Cần profile và nghiệm thu thiết bị thực.",
-            "Device profile and hardware acceptance required.",
-          ),
-          c.state === "VERIFIED" &&
-          c.hardware_verified &&
-          c.semantic_match === "exact" &&
-          operator()
-            ? btn(l("Xem trước thay đổi", "Preview change"), () =>
-                controlForm(d, c),
-              )
-            : badge(l("Chưa mở điều khiển", "Control locked")),
-        ]),
-      ),
-    );
-    if (info.adapter.features.includes("configuration"))
-      root.append(
-        btn(l("Đọc cấu hình qua API", "Read API configuration"), async () => {
-          const result = await api("/devices/" + id + "/configuration", {});
-          showDialog(
-            l("Cấu hình đọc từ hãng", "Vendor configuration"),
-            notice(
-              "Cấu hình trả về có thể được cache. Thời gian nhận không phải thời gian thiết bị xác nhận.",
-              "Returned configuration may be cached. Receipt time is not device confirmation time.",
-            ),
-            raw(l("Xem nội dung", "View content"), result),
-          );
-        }),
-      );
+    const data = await api('/control/device-state/' + encodeURIComponent(id));
+    if (!current()) return null;
+    const controlsUI = {state, div, p, e, btn, card, select, field, badge, controlForm, operator, api, table,
+      input, form, showDialog, closeDialog, go};
+    root.append(controlTaskCard(controlsUI, d, data, controlReviewAction(controlsUI, entry, data, current)));
+    const diagnostics = readingDetails({e}, configurationInspection({div, e, p, btn, table, api},
+      id, 'battery', reported.update, d));
+    diagnostics.classList.add('control-diagnostics');
+    root.append(diagnostics);
   } else {
     root.append(
       card(
@@ -1773,11 +2157,17 @@ async function deviceDetail(id, tab = "data") {
       raw(l("Metadata của hãng", "Vendor metadata"), d.metadata),
     );
   }
-  showDialog(l("Không gian thiết bị", "Device workspace"), root);
+  root.append(identityDetails);
+  return {workspace:root, title};
 }
 
 function controlForm(device, capability) {
+  const context = () => JSON.stringify([state.me?.user?.id, state.site, state.page,
+    state.section, state.tab, state.epoch]);
+  const opening = context();
   const definitions = Object.entries(capability.constraints);
+  const parameterLabel = (key, constraint, index) =>
+    fieldCaption(key, constraint.json_schema || {}, index);
   let controls;
   try {
     controls = definitions.map(([key, c]) => ({
@@ -1794,6 +2184,8 @@ function controlForm(device, capability) {
                 multipleOf: c.step,
               }),
         { e, div, input, select, field, btn },
+        0,
+        { blank: true, stepBase: c.json_schema ? 0 : c.min ?? 0 },
       ),
     }));
   } catch (err) {
@@ -1802,6 +2194,7 @@ function controlForm(device, capability) {
   }
   const f = form(
     async () => {
+      if (context() !== opening) { if (f.isConnected) closeDialog(); return; }
       const parameters = Object.fromEntries(
         controls.map(({ key, read }) => [key, read()]),
       );
@@ -1810,15 +2203,18 @@ function controlForm(device, capability) {
         intent: capability.intent,
         parameters,
       });
+      if (!f.isConnected || context() !== opening) { if (f.isConnected) closeDialog(); return; }
       const key = crypto.randomUUID(),
         acknowledgement = input("checkbox"),
         outcome = div("stack");
       const confirm = btn(
         l("Xác nhận gửi lệnh", "Confirm and send"),
         async () => {
+          if (context() !== opening) { if (confirm.isConnected) closeDialog(); return; }
+          if (state.me?.writes_enabled !== true) throw new Error(errorText('controller_is_read_only'));
           if (
             !acknowledgement.checked ||
-            Date.now() >= Date.parse(plan.expires_at)
+            !planCurrent(plan)
           )
             throw new Error(
               l(
@@ -1826,6 +2222,8 @@ function controlForm(device, capability) {
                 "Acknowledge the impact and recreate the preview if it expired.",
               ),
             );
+          deadline.remove();
+          acknowledgement.disabled = true;
           try {
             const result = await api("/commands", {
               plan_id: plan.id,
@@ -1866,10 +2264,16 @@ function controlForm(device, capability) {
         "primary",
       );
       confirm.disabled = true;
+      let previewCurrent = planCurrent(plan);
       acknowledgement.onchange = () => {
         confirm.disabled =
-          !acknowledgement.checked || Date.now() >= Date.parse(plan.expires_at);
+          state.me?.writes_enabled !== true || !acknowledgement.checked || !previewCurrent || !planCurrent(plan);
       };
+      const deadline = planDeadline([plan], current => {
+        previewCurrent = current;
+        confirm.disabled = state.me?.writes_enabled !== true || !current || !acknowledgement.checked;
+        if (!current) { acknowledgement.checked = false; acknowledgement.disabled = true; }
+      });
       showDialog(
         l("Xem trước thay đổi", "Preview change"),
         div(
@@ -1877,19 +2281,11 @@ function controlForm(device, capability) {
           fact(t("devices"), device.name || device.vendor_id),
           fact(t("plants"), siteName(device.site_id)),
           fact(l("Mục đích", "Intent"), t(plan.intent)),
-          table(
-            [
-              l("Thông số", "Parameter"),
-              l("Trước", "Before"),
-              l("Sau", "After"),
-            ],
-            Object.entries(plan.expected).map(([field, value]) => [
-              field,
-              JSON.stringify(plan.previous[field] ?? null),
-              JSON.stringify(value),
-            ]),
-          ),
+          commandDiff({div, table, raw}, plan, capability),
           fact(l("Hết hạn lúc", "Expires at"), date(plan.expires_at)),
+          deadline,
+          state.me?.writes_enabled !== true ? div('control-readonly-state', icon('lock'),
+            e('span',l('Chỉ xem trước · chưa gửi đến thiết bị','Preview only · sending is disabled'))) : null,
           ...plan.risks.map((r) => p(r)),
           add(
             e("label", "", "check"),
@@ -1910,12 +2306,9 @@ function controlForm(device, capability) {
     l("Kiểm tra & xem trước", "Validate & preview"),
   );
   f.finish(
-    notice(
-      "Bản xem trước đọc cấu hình hiện tại và kiểm tra lại quyền, giới hạn, profile. Bước này chưa gửi lệnh điều khiển.",
-      "Preview reads current configuration and rechecks permissions, limits and the profile. This step does not send control commands.",
-    ),
-    ...controls.map(({ key, c, node }) =>
-      field(`${key}${c.unit ? " (" + c.unit + ")" : ""}`, node),
+    p(l('Chọn giá trị mới để xem trước thay đổi.', 'Choose new values to preview changes.'), 'field-help'),
+    ...controls.map(({ key, c, node }, index) =>
+      field(`${parameterLabel(key,c,index)}${c.unit ? " (" + c.unit + ")" : ""}`, node),
     ),
   );
   showDialog(t(capability.intent), f);
@@ -1956,7 +2349,10 @@ async function settingsView() {
     integrationForm,
     icon,
   };
-  return ["", "connections", "vendors"].includes(state.tab) ? accountsView(ui) : renderSettingsWorkspace(ui);
+  return ["", "connections", "vendors"].includes(state.tab)
+    ? div('settings-workspace-root settings-layout', div('settings-section-menu',settingsNavigation(ui)),
+      div('settings-workspace-content', await accountsView(ui)))
+    : renderSettingsWorkspace(ui);
 }
 function accessForm(user) {
   const role = select(
@@ -2060,16 +2456,13 @@ async function commandDetail(id) {
       fact(l("Thiết bị", "Device"), result.command.device_id),
       status(result.command.status),
     );
+  if (result.command.status === 'VERIFYING') root.append(notice(
+    'Đã gửi lệnh. Đang chờ thông số mới từ thiết bị; không gửi lại lệnh trong lúc chờ.',
+    'Command sent. Waiting for fresh device settings; the command is not resent while waiting.',
+  ));
   if (result.plan)
     root.append(
-      table(
-        [l("Thông số", "Field"), l("Trước", "Before"), l("Sau", "After")],
-        Object.entries(result.plan.expected).map(([k, v]) => [
-          k,
-          JSON.stringify(result.plan.previous[k]),
-          JSON.stringify(v),
-        ]),
-      ),
+      commandDiff({div, table, raw}, result.plan),
     );
   root.append(
     table(
@@ -2091,8 +2484,8 @@ async function commandDetail(id) {
   )
     root.append(
       notice(
-        "Đối chiếu chỉ đọc trạng thái order và cấu hình mới. Nếu không có order ID hoặc hãng chưa kết thúc, thiết bị tiếp tục được giữ khóa.",
-        "Reconciliation only reads order status and fresh configuration. Missing or pending orders keep the device quarantined.",
+        "Đối chiếu kiểm tra phản hồi của từng bước gửi và đọc cấu hình mới sau lần gửi. Chưa đủ bằng chứng hoặc hãng chưa kết thúc thì thiết bị tiếp tục được giữ khóa; không gửi lại lệnh.",
+        "Reconciliation checks confirmation for every dispatch step and reads fresh configuration after dispatch. Missing evidence or pending orders keep the equipment quarantined; the command is not resent.",
       ),
       btn(
         l("Đọc lại & đối chiếu", "Read and reconcile"),
@@ -2182,7 +2575,9 @@ function integrationForm(spec, ready = false) {
       control.required = true;
       control.value = spec.field_defaults?.[key] || "";
       control.maxLength = 4096;
-      control.autocomplete = "off";
+      // These are credentials being added to SolarOne, not its sign-in form.
+      // Chromium ignores autocomplete=off for recognized password fields.
+      control.autocomplete = control.type === "password" ? "new-password" : "off";
       return [key, control];
     }),
   );
@@ -2209,6 +2604,7 @@ function integrationForm(spec, ready = false) {
           "Đã lưu. Chọn tài khoản để kiểm tra kết nối; dùng Đồng bộ trong menu tài khoản để lấy danh mục.",
           "Saved. Select the account to check access; use Synchronize in its menu to import the inventory.",
         ),
+        "success",
       );
     },
     l("Lưu kết nối", "Save connection"),
@@ -2709,6 +3105,7 @@ async function operationsView() {
   if (["journal", "control_journal", "realtime", "audit_trail", "sync_journal"].includes(tab)) {
     return await renderJournalMainWorkspace({
       state,
+      deviceDetail,
       e,
       add,
       div,
@@ -3239,6 +3636,11 @@ async function reportsView() {
     sites,
     devices,
   };
+  if (state.section === 'center') return reportCenter(ctx);
+  if (state.section === 'report-schedules') return await reportSchedules(ctx);
+  if (state.section === 'station-report') return stationReportView(ctx);
+  if (state.section === 'inverter-report') return inverterReportView(ctx);
+  if (state.section === 'comparison') return await comparisonWorkspace(ctx);
   if (ownsDataWorkspaceRoute(state)) {
     return await renderDataConnectionsWorkspace(ctx);
   }
@@ -3380,18 +3782,17 @@ async function reportsView() {
 }
 
 function readRoute() {
-  const [page, section = "main", tab = ""] = location.hash.slice(1).split("/");
-  if (pages.includes(page)) {
-    state.page = page;
-    state.section = section;
-    state.tab = tab;
-  }
+  let [page, section = "main", tab = ""] = (location.hash.slice(1) || "overview").split("/");
+  if (!pages.includes(page)) return false;
+  if (page === 'devices') [section, tab] = deviceWorkspaceRoute(section, tab);
+  const changed = state.page !== page || state.section !== section || state.tab !== tab;
+  Object.assign(state, {page, section, tab});
+  return changed;
 }
 async function start() {
   readRoute();
   try {
-    await load();
-    await render();
+    if (await load()) await render();
   } catch (err) {
     if (!state.me) showLogin();
     else $("#root").replaceChildren(card(
@@ -3400,11 +3801,19 @@ async function start() {
     ));
   }
 }
+window.addEventListener('popstate', event => {
+  const scope = event.state?.solarOne;
+  if (!state.me || scope?.user !== state.me.user.id) return;
+  const nextSite = state.fleet.sites.some(site => site.id === scope.site) ? scope.site : '';
+  const routeChanged = readRoute();
+  if (nextSite === state.site && !routeChanged) return;
+  closeDialog();
+  state.site = nextSite;
+  state.plantReturn = scope.plantReturn === 'directory' ? 'directory' : 'fleet';
+  run(render);
+});
 window.addEventListener("hashchange", () => {
-  if (state.me && location.hash.slice(1) !== routeHash()) {
-    readRoute();
-    run(render);
-  }
+  if (state.me && readRoute()) run(render);
 });
 window.addEventListener("keydown", (event) => {
   if (
