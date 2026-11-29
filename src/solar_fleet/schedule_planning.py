@@ -17,6 +17,7 @@ from fastapi import Depends, HTTPException, Query
 from pydantic import Field, field_validator
 
 from .domain import Model, Role, SafetyError, utcnow
+from .security import authorize_site_write
 from .storage import encoded
 
 
@@ -210,6 +211,7 @@ def install_schedule_planning(app, controller, user):
     @app.post("/api/schedules/{id}/compile", status_code=201)
     async def compile_schedule(id: str, body: ScheduleCompilation, who=Depends(operator)):
         source = scoped("schedule", id, who)
+        authorize_site_write(who, source["site_id"])
         if source.get("state") not in {"DRAFT", "VALIDATED"}:
             raise SafetyError("schedule_state_not_compilable")
         program = program_for(source, body)
@@ -291,6 +293,7 @@ def install_schedule_planning(app, controller, user):
     async def prepare_rollout(id: str, body: CompileConfirmation, who=Depends(operator)):
         with store.transaction():
             row = scoped("schedule_compilation", id, who)
+            authorize_site_write(who, row["site_id"])
             if row["owner_id"] != who.id or row["digest"] != body.digest:
                 raise SafetyError("schedule_compilation_owner_or_digest_mismatch")
             if row["state"] != "COMPATIBLE" or datetime.fromisoformat(row["expires_at"]) <= utcnow():

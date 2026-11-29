@@ -74,11 +74,13 @@ def normalize_points(
     *,
     namespace: str = "native",
     evidence_ids: list[str] | None = None,
+    point_timestamps: dict[str, datetime | None] | None = None,
 ) -> list[Sample]:
     """Keep unknown keys raw; adapter profiles supply reviewed metric and sign semantics."""
     result = []
     for point in points:
         key = str(point.get("key", "unknown"))
+        point_time = point_timestamps.get(key, timestamp) if point_timestamps is not None else timestamp
         mapping = (profile or {}).get(key)
         unit = point.get("unit") if isinstance(point.get("unit"), str) else None
         value = point.get("value")
@@ -113,7 +115,7 @@ def normalize_points(
                 value=value,
                 unit=unit,
                 source=Source.CLOUD,
-                source_timestamp=timestamp,
+                source_timestamp=point_time,
                 quality="GOOD" if canonical and value is not None else "UNVERIFIED",
                 binding_id=binding_id,
                 evidence_ids=mapping["evidence_ids"] if canonical else (evidence_ids or []),
@@ -125,7 +127,7 @@ def normalize_points(
                 value=None,
                 unit=original_unit,
                 source=Source.CLOUD,
-                source_timestamp=timestamp,
+                source_timestamp=point_time,
                 quality="INVALID",
                 binding_id=binding_id,
             )

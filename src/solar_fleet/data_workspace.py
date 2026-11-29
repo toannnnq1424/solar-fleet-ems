@@ -14,6 +14,7 @@ from pydantic import Field, model_validator
 
 from .catalog import data
 from .domain import Device, DeviceIdentity, Model, Role, SafetyError, utcnow
+from .security import authorize_site_write
 from .storage import encoded
 from .telemetry import UNITS
 
@@ -99,7 +100,9 @@ class MappingReview(Model):
 
 
 class CollectionPolicy(Model):
-    interval_seconds: int = Field(default=120, ge=120, le=3600)
+    # The selected adapter/platform owns its floor (SEMS+ currently allows60s).
+    # Keep the legacy default; do not impose a conflicting120s DTO floor.
+    interval_seconds: int = Field(default=120, ge=1, le=3600)
     max_devices_per_poll: int = Field(default=10, ge=1, le=50)
     revision: int = Field(default=0, ge=0)
 
@@ -194,6 +197,8 @@ def install_data_workspace(app, controller, user, admin):
             raise HTTPException(403, "site_access_denied")
         if edit and who.role not in (Role.INSTALLER, Role.ENGINEER, Role.ADMIN):
             raise HTTPException(403, "mapping_editor_required")
+        if edit:
+            authorize_site_write(who, device.site_id)
         return device
 
     def binding_exists(device, binding_id):
@@ -374,7 +379,7 @@ def install_data_workspace(app, controller, user, admin):
                 {key: row.get(key) for key in ("id", "title", "url", "evidence_grade")}
                 for row in data("source-registry.json")
             ],
-            "can_edit": who.role in (Role.INSTALLER, Role.ENGINEER, Role.ADMIN),
+            "can_edit": who.role in (Role.INSTALLER, Role.ENGINEER, Role.ADMIN) and who.can_control(device.site_id),
             "drafts_activate_hardware": False,
         }
 
@@ -471,7 +476,7 @@ def install_data_workspace(app, controller, user, admin):
         for config in store.list("integration"):
             plugin = controller.registry.find(config["vendor"])
             spec = plugin.registration if plugin else {}
-            minimum = spec.get("minimum_poll_seconds", 120)
+            minimum = minimum_collection_interval(config, spec)
             policy = (
                 store.get("collection_policy", config["id"])
                 or CollectionPolicy(interval_seconds=minimum).model_dump()
@@ -484,6 +489,7 @@ def install_data_workspace(app, controller, user, admin):
                     "policy": policy,
                     "minimum_interval_seconds": minimum,
                     "state": store.get("integration_state", config["id"]),
+                    "coverage": controller.collection_coverage(config["id"]),
                     "cursor": store.get("poll_cursor", config["id"]),
                     "enabled": config.get("enabled", False),
                 }
@@ -502,7 +508,7 @@ def install_data_workspace(app, controller, user, admin):
         if not config:
             raise HTTPException(404, "integration_not_found")
         plugin = controller.registry.find(config["vendor"])
-        minimum = plugin.registration.get("minimum_poll_seconds", 120) if plugin else 120
+        minimum = minimum_collection_interval(config, plugin.registration if plugin else {})
         if body.interval_seconds < minimum:
             raise HTTPException(422, "collection_interval_below_adapter_minimum")
         with store.transaction():
@@ -549,8 +555,8 @@ def install_data_workspace(app, controller, user, admin):
                 continue
             st = store.get("integration_state", key) or {}
             plugin = controller.registry.find(config["vendor"])
-            minimum = plugin.registration.get("minimum_poll_seconds", 120) if plugin else 120
-            interval = max(minimum, (store.get("collection_policy", key) or {}).get("interval_seconds", 120))
+            minimum = minimum_collection_interval(config, plugin.registration if plugin else {})
+            interval = max(minimum, (store.get("collection_policy", key) or {}).get("interval_seconds", minimum))
             status = connection_status(config, st, interval)
             sources.append(
                 {
@@ -656,6 +662,7 @@ def install_data_workspace(app, controller, user, admin):
     async def set_data_sources_priority(body: DataSourcePriorityForm, who=Depends(operator)):
         if not who.can_access(body.site_id):
             raise HTTPException(403, "site_access_denied")
+        authorize_site_write(who, body.site_id)
         raise HTTPException(409, "use_versioned_source_policy_management")
 
     @app.post("/api/data-sources/test-connection")
@@ -666,6 +673,7 @@ def install_data_workspace(app, controller, user, admin):
     async def update_collection_config(body: CollectionConfigForm, who=Depends(operator)):
         if not who.can_access(body.site_id):
             raise HTTPException(403, "site_access_denied")
+        authorize_site_write(who, body.site_id)
         raise HTTPException(409, "use_versioned_integration_collection_policy")
 
 
@@ -685,10 +693,16 @@ def connection_status(config, state, interval, now=None):
     return value
 
 
+def minimum_collection_interval(config, registration):
+    return registration.get("platform_poll_seconds", {}).get(
+        config.get("platform"), registration.get("minimum_poll_seconds", 120)
+    )
+
+
 def collection_due(store, config, now=None, *, minimum_interval=120):
     policy = store.get("collection_policy", config["id"])
     state = store.get("integration_state", config["id"])
     if not state or not state.get("last_attempt"):
         return True
     age = ((now or utcnow()) - datetime.fromisoformat(state["last_attempt"])).total_seconds()
-    return age < 0 or age >= max(minimum_interval, (policy or {}).get("interval_seconds", 120))
+    return age < 0 or age >= max(minimum_interval, (policy or {}).get("interval_seconds", minimum_interval))

@@ -27,10 +27,11 @@ class Simulator:
         return Configuration(
             values={"maxChargeCurrent": self.value},
             freshness_verified=not self.cached,
-            device_timestamp=utcnow() - timedelta(seconds=60 if self.stale else 0),
+            device_timestamp=utcnow() - timedelta(seconds=61 if self.stale else 0),
         )
 
-    async def send(self, call):
+    async def send(self, call, *, before_send):
+        before_send()
         self.sent += 1
         self.concurrent += 1
         self.max_concurrent = max(self.max_concurrent, self.concurrent)
@@ -67,6 +68,97 @@ def setup(store, device, operator, capability):
 
 async def settle(engine):
     await asyncio.gather(*list(engine.tasks))
+
+
+@pytest.mark.parametrize("pause", ["auth", "budget"])
+@pytest.mark.parametrize("change", ["revoke", "disable", "replace", "unchanged"])
+async def test_deye_transport_wait_revalidates_before_http(
+    store, device, operator, capability, pause, change,
+):
+    from test_deye import auth, make, ok
+
+    entered, release = asyncio.Event(), asyncio.Event()
+    writes = []
+
+    async def handler(request):
+        if result := auth(request):
+            if pause == "auth":
+                entered.set()
+                await release.wait()
+            return result
+        if request.method == "POST":
+            writes.append(request)
+            return ok(orderId="SIM-ORDER", connectionStatus=1)
+        return ok(status=666)
+
+    engine, sim = setup(store, device, operator, capability)
+    engine.timeout_seconds = 5
+    transport = make(handler)
+    transport.configuration = sim.configuration
+    original_acquire = transport.budgets.acquire
+
+    async def acquire(account, devices):
+        if pause == "budget" and devices:
+            entered.set()
+            await release.wait()
+        await original_acquire(account, devices)
+
+    transport.budgets.acquire = acquire
+    engine.adapter = lambda d: transport
+    engine.compiler = lambda d, i, p: ([VendorCall(
+        path="/v1.0/order/battery/parameter/update",
+        body={"deviceSn": d.vendor_id, "paramterType": "MAX_CHARGE_CURRENT", "value": p["value"]},
+    )], {"maxChargeCurrent": p["value"]})
+    plan = await engine.preview(operator, device.id, capability.intent, {"value": 20})
+    await engine.confirm(operator, plan.id, plan.digest, "sim-transport-barrier-key")
+    try:
+        await asyncio.wait_for(entered.wait(), 2)
+        if change == "revoke":
+            engine.principal = lambda id: None
+        elif change == "disable":
+            def disabled(d):
+                raise SafetyError("integration_not_available")
+            engine.adapter = disabled
+        elif change == "replace":
+            engine.adapter = lambda d: sim
+        else:
+            sim.value = 20
+    finally:
+        release.set()
+        await settle(engine)
+        await transport.close()
+    assert len(writes) == (1 if change == "unchanged" else 0)
+    row = store.command(plan.id)
+    assert row["status"] == ("VERIFIED" if change == "unchanged" else "TIMEOUT")
+    assert store.verify_audit()
+
+
+@pytest.mark.parametrize("field", ["integration_id", "vendor_id", "logger_id", "metadata"])
+async def test_preview_binding_cannot_be_replaced_before_execution(
+    store, device, operator, capability, field,
+):
+    engine, sim = setup(store, device, operator, capability)
+    plan = await engine.preview(operator, device.id, capability.intent, {"value": 20})
+    setattr(device, field, {"route": "replacement"} if field == "metadata" else "sim-replacement")
+    await engine.confirm(operator, plan.id, plan.digest, "sim-preview-binding-key")
+    await settle(engine)
+    assert sim.sent == 0
+    assert store.command(plan.id)["error"] == "device_binding_changed"
+
+
+async def test_preview_rejects_binding_drift_during_configuration(store, device, operator, capability):
+    engine, sim = setup(store, device, operator, capability)
+    original = sim.configuration
+
+    async def changed(d):
+        result = await original(d)
+        device.integration_id = "sim-replacement"
+        return result
+
+    sim.configuration = changed
+    with pytest.raises(SafetyError, match="device_binding_changed"):
+        await engine.preview(operator, device.id, capability.intent, {"value": 20})
+    assert sim.sent == 0
 
 
 @pytest.mark.asyncio
@@ -227,6 +319,78 @@ async def test_queued_operator_revocation_is_enforced(store, device, operator, c
     assert sim.sent == 0 and store.command(plan.id)["error"] == "operator_revoked"
 
 
+@pytest.mark.parametrize("change,error", [
+    ("revoke", "operator_revoked"),
+    ("role", "control_role_denied"),
+    ("scope", "site_access_denied"),
+    ("disable", "write_disabled_or_plan_expired"),
+    ("binding", "device_binding_changed"),
+])
+async def test_configuration_await_rechecks_authority_before_send(
+    store, device, operator, capability, change, error,
+):
+    engine, sim = setup(store, device, operator, capability)
+    plan = await engine.preview(operator, device.id, capability.intent, {"value": 20})
+    entered, release = asyncio.Event(), asyncio.Event()
+    original = sim.configuration
+
+    async def blocked_configuration(d):
+        entered.set()
+        await release.wait()
+        return await original(d)
+
+    sim.configuration = blocked_configuration
+    await engine.confirm(operator, plan.id, plan.digest, "sim-await-authority-key")
+    try:
+        await asyncio.wait_for(entered.wait(), timeout=2)
+        if change == "revoke":
+            engine.principal = lambda id: None
+        elif change == "role":
+            operator.role = Role.VIEWER
+        elif change == "scope":
+            operator.site_ids = []
+        elif change == "disable":
+            engine.writes_enabled = False
+        else:
+            device.integration_id = "sim-replacement-account"
+    finally:
+        release.set()
+        await settle(engine)
+    row = store.command(plan.id)
+    assert sim.sent == 0
+    assert row["status"] == "FAILED"
+    assert row["error"] == error
+    assert store.verify_audit()
+
+
+async def test_revocation_between_calls_stops_remaining_writes_and_quarantines(
+    store, device, operator, capability,
+):
+    engine, sim = setup(store, device, operator, capability)
+    engine.compiler = lambda d, i, p: (
+        [VendorCall(path="/simulator", body=p), VendorCall(path="/simulator", body=p)],
+        {"maxChargeCurrent": p["value"]},
+    )
+    plan = await engine.preview(operator, device.id, capability.intent, {"value": 20})
+    original = sim.order
+
+    async def revoke_after_order(id):
+        result = await original(id)
+        engine.principal = lambda id: None
+        return result
+
+    sim.order = revoke_after_order
+    await engine.confirm(operator, plan.id, plan.digest, "sim-multicall-revoke-key")
+    await settle(engine)
+    row = store.command(plan.id)
+    assert sim.sent == 1
+    assert row["status"] == "TIMEOUT"
+    assert row["error"] == "operator_revoked"
+    with pytest.raises(SafetyError, match="device_has_unresolved_command"):
+        engine.assert_clear(device.id)
+    assert store.verify_audit()
+
+
 async def test_unrelated_configuration_change_also_invalidates_preview(store, device, operator, capability):
     engine, sim = setup(store, device, operator, capability)
     original = sim.configuration
@@ -268,3 +432,185 @@ def test_nearby_deye_controls_are_never_substituted(device, intent):
 
     with pytest.raises(SafetyError, match="intent_mapping_unknown"):
         compile_deye(device, intent, {"value": 20})
+
+
+def test_verify_semantic_readback_deye_fields():
+    from solar_fleet.control import verify_semantic_readback
+
+    # Deye camelCase maxSellPower (within tolerance 50W / 2%)
+    assert verify_semantic_readback(
+        readback={"maxSellPower": 5020},
+        expected={"maxSellPower": 5000},
+        intent="SET_EXPORT_LIMIT",
+    )
+    # Beyond tolerance
+    assert not verify_semantic_readback(
+        readback={"maxSellPower": 5200},
+        expected={"maxSellPower": 5000},
+        intent="SET_EXPORT_LIMIT",
+    )
+
+    # Deye maxChargeCurrent (tolerance 1.0A)
+    assert verify_semantic_readback(
+        readback={"maxChargeCurrent": 30.5},
+        expected={"maxChargeCurrent": 30.0},
+        intent="SET_CHARGE_CURRENT",
+    )
+    assert not verify_semantic_readback(
+        readback={"maxChargeCurrent": 32.0},
+        expected={"maxChargeCurrent": 30.0},
+        intent="SET_CHARGE_CURRENT",
+    )
+
+    # Boolean gridChargeAction
+    assert verify_semantic_readback(
+        readback={"gridChargeAction": "1"},
+        expected={"gridChargeAction": True},
+        intent="SET_GRID_CHARGE",
+    )
+    assert not verify_semantic_readback(
+        readback={"gridChargeAction": "0"},
+        expected={"gridChargeAction": True},
+        intent="SET_GRID_CHARGE",
+    )
+
+
+def test_verify_semantic_readback_tou_slots():
+    from solar_fleet.control import verify_semantic_readback
+
+    slots_expected = [
+        {"time": "01:00", "target_soc": 80.0, "power_w": 3000, "grid_charge": True},
+        {"time": "05:00", "target_soc": 20.0, "power_w": 5000, "grid_charge": False},
+    ]
+    # Match within tolerances (soc ±1%, power ±50W, normalized boolean)
+    slots_readback_ok = [
+        {"time": "01:00", "target_soc": 80.5, "power_w": 3040, "grid_charge": 1},
+        {"time": "05:00", "target_soc": 19.5, "power_w": 4980, "grid_charge": "0"},
+    ]
+    assert verify_semantic_readback(
+        readback={"timeUseSettingItems": slots_readback_ok},
+        expected={"timeUseSettingItems": slots_expected},
+        intent="SET_TOU",
+    )
+
+    # SOC mismatch > 1%
+    slots_bad_soc = [
+        {"time": "01:00", "target_soc": 83.0, "power_w": 3000, "grid_charge": True},
+        {"time": "05:00", "target_soc": 20.0, "power_w": 5000, "grid_charge": False},
+    ]
+    assert not verify_semantic_readback(
+        readback={"timeUseSettingItems": slots_bad_soc},
+        expected={"timeUseSettingItems": slots_expected},
+        intent="SET_TOU",
+    )
+
+    # Time mismatch
+    slots_bad_time = [
+        {"time": "01:30", "target_soc": 80.0, "power_w": 3000, "grid_charge": True},
+        {"time": "05:00", "target_soc": 20.0, "power_w": 5000, "grid_charge": False},
+    ]
+    assert not verify_semantic_readback(
+        readback={"timeUseSettingItems": slots_bad_time},
+        expected={"timeUseSettingItems": slots_expected},
+        intent="SET_TOU",
+    )
+
+
+def test_verify_semantic_readback_intent_mismatch():
+    from solar_fleet.control import verify_semantic_readback
+
+    assert not verify_semantic_readback(
+        readback={"someOtherField": 10},
+        expected={"someOtherField": 10},
+        intent="SET_CHARGE_CURRENT",
+    )
+
+
+def test_fresh_config_boundaries():
+    from solar_fleet.control import SafetyError, fresh
+    from solar_fleet.domain import Configuration
+
+    now = utcnow()
+
+    # 59.0s -> fresh (accepted)
+    c_59 = Configuration(values={"a": 1}, freshness_verified=True, device_timestamp=now - timedelta(seconds=59))
+    fresh(c_59)  # Should not raise
+
+    # 60.0s -> stale (rejected)
+    c_60 = Configuration(values={"a": 1}, freshness_verified=True, device_timestamp=now - timedelta(seconds=60))
+    with pytest.raises(SafetyError, match="device_readback_stale"):
+        fresh(c_60)
+
+    # 61.0s -> stale (rejected)
+    c_61 = Configuration(values={"a": 1}, freshness_verified=True, device_timestamp=now - timedelta(seconds=61))
+    with pytest.raises(SafetyError, match="device_readback_stale"):
+        fresh(c_61)
+
+
+@pytest.mark.parametrize("missing_field", ["target_soc", "power_w", "grid_charge", "time"])
+def test_tou_missing_readback_field_fails_verification(missing_field):
+    from solar_fleet.control import verify_semantic_readback
+
+    expected_slot = {"time": "01:00", "target_soc": 80.0, "power_w": 3000, "grid_charge": True}
+    rb_slot = dict(expected_slot)
+    del rb_slot[missing_field]
+
+    assert not verify_semantic_readback(
+        readback={"timeUseSettingItems": [rb_slot]},
+        expected={"timeUseSettingItems": [expected_slot]},
+        intent="SET_TOU",
+    )
+
+
+@pytest.mark.parametrize('value', [None, float('inf'), float('-inf'), float('nan')])
+def test_readback_rejects_unknown_or_nonfinite_even_when_equal(value):
+    from solar_fleet.control import verify_semantic_readback
+    assert not verify_semantic_readback({'value': value}, {'value': value}, '')
+
+
+@pytest.mark.parametrize('field', ['target_soc', 'power_w'])
+@pytest.mark.parametrize('value', [float('nan'), float('inf'), 'NaN', 'Infinity', True])
+def test_tou_numeric_readback_rejects_nonfinite_and_boolean(field, value):
+    from solar_fleet.control import verify_semantic_readback
+    expected = {'time': '01:00', field: 1}
+    actual = {**expected, field: value}
+    assert not verify_semantic_readback({'tou_schedule': [actual]}, {'tou_schedule': [expected]}, 'SET_TOU')
+
+
+@pytest.mark.parametrize('actual', [{}, {'mode': 'other'}, {'mode': True}])
+def test_tou_unknown_requested_fields_are_not_ignored(actual):
+    from solar_fleet.control import verify_semantic_readback
+    expected = {'time': '01:00', 'mode': 1}
+    assert not verify_semantic_readback({'tou_schedule': [{'time': '01:00', **actual}]},
+                                      {'tou_schedule': [expected]}, 'SET_TOU')
+
+
+def test_tou_alias_conflicts_and_empty_expectation_cannot_verify():
+    from solar_fleet.control import verify_semantic_readback
+    slot = {'time': '01:00', 'target_soc': 50, 'soc': 20}
+    assert not verify_semantic_readback({'tou_schedule': [slot]}, {'tou_schedule': [slot]}, 'SET_TOU')
+    assert not verify_semantic_readback({}, {}, '')
+    assert not verify_semantic_readback({'value': True}, {'value': 1}, '')
+    assert verify_semantic_readback({'tou_schedule': [{'time': '01:00', 'mode': 1}]},
+                                    {'tou_schedule': [{'time': '01:00', 'mode': 1}]}, 'SET_TOU')
+
+
+@pytest.mark.asyncio
+async def test_boolean_echo_cannot_verify_numeric_command_or_trigger_retry(store, device, operator, capability):
+    engine, sim = setup(store, device, operator, capability)
+    original = sim.send
+    async def send(call, *, before_send):
+        ack = await original(call, before_send=before_send)
+        sim.value = True
+        return ack
+    sim.send = send
+    plan = await engine.preview(operator, device.id, capability.intent, {'value': 1})
+    await engine.confirm(operator, plan.id, plan.digest, 'sim-boolean-readback-001')
+    await settle(engine)
+    row = store.command(plan.id)
+    assert row['status'] == 'TIMEOUT'
+    assert row['error'] == 'readback_mismatch_reconcile_required'
+    assert sim.sent == 1
+    await engine.confirm(operator, plan.id, plan.digest, 'sim-boolean-readback-001')
+    await settle(engine)
+    assert sim.sent == 1

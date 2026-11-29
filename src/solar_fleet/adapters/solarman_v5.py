@@ -41,17 +41,22 @@ class SolarmanV5Frame:
         start_register: int,
         quantity: int,
     ) -> bytes:
+        return cls.encode_read_registers(logger_serial, slave_id, start_register, quantity, function_code=3)
+
+    @classmethod
+    def encode_read_registers(cls, logger_serial, slave_id, start_register, quantity, *, function_code):
         """Encode a Modbus RTU read request inside a Solarman V5 TCP frame."""
         if (
             not 1 <= logger_serial <= 0xFFFFFFFF
             or not 1 <= slave_id <= 247
+            or function_code not in {3, 4}
             or not 1 <= quantity <= 125
             or not 0 <= start_register <= 65535
             or start_register + quantity > 65536
         ):
             raise VendorError("invalid_modbus_read_range")
-        # Modbus RTU payload: [slave_id, 0x03, start_reg_high, start_reg_low, qty_high, qty_low] + CRC16
-        mb_request = struct.pack(">BBHH", slave_id, 0x03, start_register, quantity)
+        # Modbus RTU payload: [slave_id, function, start_reg_high, start_reg_low, qty_high, qty_low] + CRC16
+        mb_request = struct.pack(">BBHH", slave_id, function_code, start_register, quantity)
         mb_crc = crc16_modbus(mb_request)
         mb_payload = mb_request + struct.pack("<H", mb_crc)
 
@@ -87,6 +92,7 @@ class SolarmanV5Frame:
         expected_slave_id=None,
         expected_sequence=None,
         expected_quantity=None,
+        expected_function_code=3,
     ) -> dict[str, Any]:
         """Decode and validate a Solarman V5 frame and extract Modbus RTU payload."""
         if len(raw) < 32:
@@ -131,7 +137,7 @@ class SolarmanV5Frame:
         function_code = mb_data[1]
         if function_code & 0x80:
             raise VendorError("modbus_exception_response")
-        if function_code != 3 or not 1 <= slave_id <= 247:
+        if function_code not in {3, 4} or function_code != expected_function_code or not 1 <= slave_id <= 247:
             raise VendorError("unexpected_modbus_response")
         byte_count = mb_data[2]
         if byte_count == 0 or byte_count % 2 or len(mb_data) != byte_count + 3:

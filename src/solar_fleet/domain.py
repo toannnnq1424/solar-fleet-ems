@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 
 def utcnow() -> datetime:
@@ -25,6 +25,10 @@ class Role(StrEnum):
 
 
 class Principal(Model):
+    # Internal snapshots participate in equality but never in API serialization.
+    _authority_revision: int = PrivateAttr(default=0)
+    _session_revision: int = PrivateAttr(default=0)
+    _control_site_ids: frozenset[str] | None = PrivateAttr(default=None)
     id: str
     role: Role
     site_ids: list[str] = Field(default_factory=list)
@@ -32,6 +36,12 @@ class Principal(Model):
 
     def can_access(self, site_id: str) -> bool:
         return "*" in self.site_ids or site_id in self.site_ids
+
+    def can_control(self, site_id: str) -> bool:
+        # Directly constructed principals retain their explicit base authority.
+        # Session principals carry a separate private base + CONTROL snapshot.
+        sites = self.site_ids if self._control_site_ids is None else self._control_site_ids
+        return self.can_access(site_id) and ("*" in sites or site_id in sites)
 
 
 class DeviceIdentity(Model):
@@ -47,6 +57,11 @@ class DeviceIdentity(Model):
     product_family: str | None = None
     actual_oem: str | None = None
 
+    def missing_control_fields(self) -> list[str]:
+        return [field for field in (
+            "model", "logger_model", "firmware", "protocol_version", "account_type", "privilege", "region",
+        ) if not getattr(self, field)]
+
 
 class Device(Model):
     id: str
@@ -58,7 +73,7 @@ class Device(Model):
     name: str | None = None
     logger_id: str | None = None
     last_seen: datetime | None = None
-    online: bool = False
+    online: bool | None = False
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -120,6 +135,12 @@ class CommandStatus(StrEnum):
     CANCELLED = "CANCELLED"
 
 
+class CommandPurpose(StrEnum):
+    CONTROL = "CONTROL"
+    COMMISSIONING_FORWARD = "COMMISSIONING_FORWARD"
+    COMMISSIONING_RESTORE = "COMMISSIONING_RESTORE"
+
+
 class Constraint(Model):
     min: float | None = Field(default=None, allow_inf_nan=False)
     max: float | None = Field(default=None, allow_inf_nan=False)
@@ -175,7 +196,12 @@ class Capability(Model):
     acceptance_id: str | None = None
     acceptance_expires_at: datetime | None = None
 
-    def validate_for(self, device: Device, values: dict[str, Any]) -> None:
+    def validate_acceptance(self, device: Device) -> None:
+        """Check existing device acceptance, independent of an input value.
+
+        Display projections may use this check; it does not authorize a write,
+        replace role checks or validate command parameters/readback.
+        """
         if self.acceptance_expires_at is not None:
             if self.acceptance_expires_at.tzinfo is None or self.acceptance_expires_at <= utcnow():
                 raise ValueError("hardware acceptance expired")
@@ -188,17 +214,11 @@ class Capability(Model):
         # Identity equality is exact: unknown/wildcard profiles must never match arbitrary hardware.
         if self.identity != device.identity:
             raise ValueError("device identity/firmware differs from capability profile")
-        required = (
-            "model",
-            "logger_model",
-            "firmware",
-            "protocol_version",
-            "account_type",
-            "privilege",
-            "region",
-        )
-        if any(not getattr(self.identity, f) for f in required):
+        if self.identity.missing_control_fields():
             raise ValueError("incomplete device profile")
+
+    def validate_for(self, device: Device, values: dict[str, Any]) -> None:
+        self.validate_acceptance(device)
         if set(values) != set(self.constraints):
             raise ValueError("parameter set differs from capability schema")
         for field, constraint in self.constraints.items():
@@ -212,6 +232,9 @@ class Configuration(Model):
     device_timestamp: datetime | None = None
     received_at: datetime = Field(default_factory=utcnow)
     freshness_verified: bool = False
+    # Process-local transport evidence is never admitted from JSON or restored
+    # from storage. Its owner also binds it to this exact configuration object.
+    _acquisition: Any = PrivateAttr(default=None)
 
 
 class VendorCall(Model):
@@ -234,6 +257,12 @@ class CommandPlan(Model):
     expires_at: datetime
     risks: list[str]
     digest: str = ""
+    binding_digest: str = ""
+    authority_revisions: dict[str, dict[str, int]] = Field(default_factory=dict)
+    operator_revision: int | None = None
+    revision_scope: Literal["kind_wide", "selected_objects_v1"] = "kind_wide"
+    purpose: CommandPurpose = CommandPurpose.CONTROL
+    trial_id: str | None = None
 
 
 class Ack(Model):

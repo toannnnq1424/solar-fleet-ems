@@ -1,4 +1,4 @@
-"""Versioned community model candidates, independent of commissioned control profiles.
+"""Versioned model read profiles, independent of commissioned control profiles.
 
 Plans operate on explicit (function, address) pairs. They never infer a transport,
 canonical metric or write capability from a brand. Catalog data is licensed source
@@ -11,6 +11,7 @@ import hashlib
 import json
 import math
 import struct
+from copy import deepcopy
 from functools import lru_cache
 from importlib.resources import files
 from typing import Literal
@@ -72,6 +73,7 @@ class DecodeSpec(Model):
 class ModelField(Model):
     id: str = Field(pattern=r"^[a-z0-9_]{1,64}$")
     name: str
+    name_vi: str | None = None
     unit: str | None = None
     group: str = "Measurements"
     decode: DecodeSpec | None = None
@@ -95,6 +97,7 @@ class ModelProfile(Model):
     license: str
     transport_hint: str
     unit_id_hint: int | None = None
+    collection_model: str | None = None
     max_block_size: int = Field(default=60, ge=1, le=125)
     fields: list[ModelField]
     limitations: list[str]
@@ -119,20 +122,43 @@ def profile_hash(profile: dict) -> str:
 
 @lru_cache(maxsize=1)
 def _catalog() -> dict[str, ModelProfile]:
-    payload = json.loads(files("solar_fleet").joinpath("data/model-library.json").read_text("utf-8"))
+    root = files("solar_fleet").joinpath("data")
     profiles = {}
-    for row in payload["profiles"]:
-        if profile_hash(row) != row["profile_digest"]:
-            raise ValueError("catalog profile digest mismatch")
-        profile = ModelProfile.model_validate(row)
-        if profile.id in profiles:
-            raise ValueError("duplicate catalog profile")
-        profiles[profile.id] = profile
+    for catalog in ("model-library.json", "vendor-read-profiles.json"):
+        payload = json.loads(root.joinpath(catalog).read_text("utf-8"))
+        for row in payload["profiles"]:
+            if profile_hash(row) != row["profile_digest"]:
+                raise ValueError("catalog profile digest mismatch")
+            profile = ModelProfile.model_validate(row)
+            if profile.id in profiles:
+                raise ValueError("duplicate catalog profile")
+            profiles[profile.id] = profile
     return profiles
 
 
 def profiles() -> list[ModelProfile]:
     return [p.model_copy(deep=True) for p in _catalog().values()]
+
+
+def profile_summaries(query: str) -> list[dict]:
+    query = query.casefold()
+    return [deepcopy(summary) for searchable, summary in _profile_summaries() if query in searchable]
+
+
+@lru_cache(maxsize=1)
+def _profile_summaries():
+    return tuple(
+        (
+            " ".join([profile.name, profile.manufacturer, *profile.models]).casefold(),
+            profile.model_dump(exclude={"fields"}) | {
+                "field_count": len(profile.fields),
+                "readable_count": sum(field.decode is not None for field in profile.fields),
+                "hardware_verified": False,
+                "write_enabled": False,
+            },
+        )
+        for profile in _catalog().values()
+    )
 
 
 def get_profile(profile_id: str, digest: str | None = None) -> ModelProfile:
@@ -144,18 +170,65 @@ def get_profile(profile_id: str, digest: str | None = None) -> ModelProfile:
     return profile.model_copy(deep=True)
 
 
-def native_label(metric: str) -> str | None:
+@lru_cache(maxsize=1)
+def _native_fields():
+    rows = {}
+    for profile in _catalog().values():
+        prefix = profile.profile_digest[:16]
+        if prefix in rows:
+            rows[prefix] = None
+        else:
+            rows[prefix] = (profile, {field.id: field for field in profile.fields})
+    return rows
+
+
+def native_field(metric: str):
     prefix = "agent.native.model."
     if not metric.startswith(prefix):
+        return None, None
+    digest, _, key = metric[len(prefix):].partition(".")
+    match = _native_fields().get(digest)
+    if not match or key not in match[1]:
+        return None, None
+    return match[0], match[1][key]
+
+
+def native_label(metric: str) -> str | None:
+    profile, field = native_field(metric)
+    return f"{field.name} · {profile.name}" if field else None
+
+
+def collection_model_profile(device) -> str | None:
+    if device.type != "DATA_LOGGER" or not device.identity.model:
         return None
-    pieces = metric[len(prefix) :].split(".", 1)
-    if len(pieces) != 2:
-        return None
-    matches = [p for p in _catalog().values() if p.profile_digest[:16] == pieces[0]]
-    if len(matches) != 1:
-        return None
-    field = next((f for f in matches[0].fields if f.id == pieces[1]), None)
-    return f"{field.name} · {matches[0].name}" if field else None
+    matches = [profile.id for profile in _catalog().values() if profile.manufacturer == device.identity.vendor
+               and profile.collection_model == device.identity.model]
+    return matches[0] if len(matches) == 1 else None
+
+
+def model_readings(device, samples: list[dict]) -> list[dict]:
+    """Display-only readings from a matching pinned on-site controller profile."""
+    if device.type != "DATA_LOGGER" or not device.identity.model:
+        return []
+    rows = []
+    for sample in samples:
+        if sample["source"] != "SITE_AGENT" or sample["quality"] not in {"UNVERIFIED", "GOOD"}:
+            continue
+        profile, field = native_field(sample["metric"])
+        if (not profile or profile.manufacturer != device.identity.vendor
+                or not profile.collection_model or profile.collection_model != device.identity.model
+                or not field.decode or field.unit != sample["unit"] or sample["value"] is None):
+            continue
+        value = sample["value"]
+        if field.id in {"grid_connection", "control_mode"} and value not in (0, 1):
+            continue
+        rows.append({
+            "field_id": field.id, "name": field.name, "name_vi": field.name_vi,
+            "value": value, "unit": field.unit, "observed_at": sample["source_timestamp"],
+            "stale": sample["stale"],
+            "source_id": profile.source_id, "agent_id": sample["binding_id"],
+        })
+    return rows
 
 
 class ReadPlan(Model):
@@ -264,6 +337,7 @@ def decode(profile: ModelProfile, field_ids: list[str], readings: list[RegisterR
         result = {
             "field_id": key,
             "name": field.name,
+            **({"name_vi": field.name_vi} if field.name_vi else {}),
             "unit": field.unit,
             "native_key": f"model.{profile.profile_digest[:16]}.{key}",
             "value": None,

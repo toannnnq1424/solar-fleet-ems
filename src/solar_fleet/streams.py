@@ -25,7 +25,10 @@ def invalidation(store, kind, id, body):
     # An event contains no native values, credentials, record notes or user identities.
     topics = {
         "device": "devices",
+        "device_information": "devices",
         "latest": "telemetry",
+        "station_report": "telemetry",
+        "station_power": "telemetry",
         "agent_latest": "telemetry",
         "site": "plants",
         "site_profile": "plants",
@@ -35,6 +38,7 @@ def invalidation(store, kind, id, body):
         "rule": "rules",
         "mapping_draft": "mappings",
         "collection_policy": "collection",
+        "integration_state": "collection",
         "agent": "connections",
         "handover": "commissioning",
         "native_alarm": "alarms",
@@ -52,13 +56,22 @@ def invalidation(store, kind, id, body):
     if kind == "latest" and not site_id:
         device = store.get("device", id)
         site_id = device["site_id"] if device else None
-    if not site_id:
+    site_ids = [site_id] if site_id else []
+    if kind == "integration_state":
+        config = store.get("integration", id)
+        if not config:
+            return
+        site_ids = [site["id"] for site in store.list("site")
+                    if site.get("integration_id") == id and site.get("vendor") == config.get("vendor")
+                    and site.get("source") == "VENDOR_CLOUD"]
+    if not site_ids:
         return
     from .domain import utcnow
 
-    store.db.execute(
+    stamp = utcnow().isoformat()
+    store.db.executemany(
         "INSERT INTO ui_events(site_id,topic,created_at) VALUES(?,?,?)",
-        (site_id, topic, utcnow().isoformat()),
+        [(site_id, topic, stamp) for site_id in site_ids],
     )
     watermark = store.db.execute("SELECT MAX(seq) FROM ui_events").fetchone()[0]
     store.db.execute("DELETE FROM ui_events WHERE seq<=?", (watermark - MAX_EVENTS,))
@@ -120,11 +133,10 @@ def install_stream(app, controller, origins, hosts):
         connections[who.id] += 1
         try:
             await socket.accept()
-            scope = tuple(sorted(who.site_ids))
             await asyncio.wait_for(socket.send_json({"type": "ready", "cadence_seconds": 2}), 5)
             while True:
                 session = session_user(controller.store, socket.cookies.get("solar_session"))
-                if session is None or tuple(sorted(session[0].site_ids)) != scope:
+                if session is None or session[0] != who:
                     await socket.close(code=1008)
                     break
                 packet = events_since(controller.store, session[0], cursor)

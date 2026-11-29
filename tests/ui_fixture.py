@@ -9,6 +9,7 @@ from datetime import timedelta
 
 import httpx
 import uvicorn
+from cloud_fixture import cloud_latest
 from cryptography.fernet import Fernet
 
 from solar_fleet.app import create_app
@@ -40,11 +41,15 @@ def fixture_app(port=8767):
     httpx.AsyncHTTPTransport.handle_async_request = block_async
     httpx.HTTPTransport.handle_request = block_sync
     store = Store(":memory:")
+    # Automated UI runs never contact external basemap providers.
+    store.put("map_settings", "main", {"id": "main", "provider": "offline"})
     create_user(store, "ui-review", "LOCAL-UI-REVIEW-ONLY-2026", Role.ENGINEER, ["*"])
     create_user(store, "ui-admin", "LOCAL-UI-REVIEW-ONLY-2026", Role.ADMIN, ["*"])
     create_user(store, "ui-viewer", "LOCAL-UI-REVIEW-ONLY-2026", Role.VIEWER, ["*"])
     create_user(store, "ui-reviewer", "LOCAL-UI-REVIEW-ONLY-2026", Role.INSTALLER, ["*"])
     ctl = Controller(store, Vault(store, Fernet.generate_key()), writes_enabled=True)
+    if os.environ.get("SOLAR_UI_FIXTURE_EMPTY") == "1":
+        return marked_app(ctl, port)
     now = utcnow()
     for index, vendor in enumerate(("Deye", "Solis", "SOLARMAN")):
         site_id, device_id = f"SIM-SITE-{index}", f"SIM-DEVICE-{index}"
@@ -124,9 +129,9 @@ def fixture_app(port=8767):
     # Dedicated observed source for mapping browser flows; remains UNVERIFIED.
     store.put(
         "binding",
-        "SIM-MAPPING-BIND",
+        "3bf742c08373c13aa1d04d8c",
         {
-            "id": "SIM-MAPPING-BIND",
+            "id": "3bf742c08373c13aa1d04d8c",
             "device_id": "SIM-DEVICE-0",
             "site_id": "SIM-SITE-0",
             "telemetry_enabled": True,
@@ -141,14 +146,14 @@ def fixture_app(port=8767):
         source=Source.SIMULATOR,
         source_timestamp=now,
         quality="UNVERIFIED",
-        binding_id="SIM-MAPPING-BIND",
+        binding_id="3bf742c08373c13aa1d04d8c",
     )
     latest = store.get("latest", "SIM-DEVICE-0")
     latest["samples"].append(mapping_sample.model_dump(mode="json"))
     latest["native"]["dataList"].append(
         {"key": "lab_power", "title": "SIMULATOR AC flow", "value": "2.5", "unit": "kW"}
     )
-    store.put("latest", "SIM-DEVICE-0", latest)
+    cloud_latest(store, "SIM-DEVICE-0", latest)
     original = ctl.capability
 
     def capability(device, intent):
@@ -177,7 +182,8 @@ def fixture_app(port=8767):
                 values={"maxChargeCurrent": self.value}, device_timestamp=utcnow(), freshness_verified=True
             )
 
-        async def send(self, call):
+        async def send(self, call, *, before_send):
+            before_send()
             self.value = call.body["value"]
             return Ack(order_id="SIMULATOR-ORDER", online=True)
 
@@ -229,6 +235,10 @@ def fixture_app(port=8767):
     ctl.capability = capability
     ctl.engine.capability = capability
     ctl.engine.poll_seconds = 0.01
+    return marked_app(ctl, port)
+
+
+def marked_app(ctl, port):
     app = create_app(ctl, port=port, poll=False)
 
     @app.get("/api/fixture-marker")

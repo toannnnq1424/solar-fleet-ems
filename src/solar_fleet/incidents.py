@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 from .domain import Role, SafetyError, utcnow
 from .incident_models import RANK, TRANSITIONS, AlarmObservation
-from .security import principal
+from .security import authorize_site_write, principal
 from .storage import encoded
 
 
@@ -89,18 +89,20 @@ class IncidentService:
         self.store = store
         initialize_incidents(store)
 
-    def get(self, id, who=None):
+    def get(self, id, who=None, *, write=False):
         row = self.store.get("incident", id)
         if not row:
             raise SafetyError("incident_not_found")
         if who and not who.can_access(row["site_id"]):
             raise SafetyError("site_access_denied")
+        if write:
+            authorize_site_write(who, row["site_id"])
         return row
 
     def assignee(self, id, site_id):
         if id:
             user = principal(self.store, id)
-            if not user or not user.can_access(site_id) or user.role == Role.VIEWER:
+            if not user or not user.can_control(site_id) or user.role == Role.VIEWER:
                 raise SafetyError("incident_assignee_not_authorized")
 
     def expected(self, row, revision):
@@ -134,6 +136,7 @@ class IncidentService:
         return row
 
     def create_manual(self, body, who):
+        authorize_site_write(who, body.site_id)
         now = utcnow()
         self.assignee(body.assigned_to, body.site_id)
         row = {
@@ -155,7 +158,7 @@ class IncidentService:
 
     def change(self, id, body, who):
         with self.store.transaction():
-            row = self.get(id, who)
+            row = self.get(id, who, write=True)
             self.expected(row, body.revision)
             self.assignee(body.assigned_to, row["site_id"])
             if body.status not in TRANSITIONS[row["status"]]:
@@ -201,13 +204,13 @@ class IncidentService:
 
     def note(self, id, body, who):
         with self.store.transaction():
-            row = self.get(id, who)
+            row = self.get(id, who, write=True)
             self.expected(row, body.revision)
             return self.append(row, "incident_note", who.id, body.text)
 
     def triage(self, id, body, who):
         with self.store.transaction():
-            row = self.get(id, who)
+            row = self.get(id, who, write=True)
             self.expected(row, body.revision)
             previous = row["severity"]
             row.update(
@@ -375,7 +378,7 @@ class IncidentService:
 
     def attach_playbook(self, id, body, who):
         with self.store.transaction():
-            row = self.get(id, who)
+            row = self.get(id, who, write=True)
             self.expected(row, body.revision)
             book = self.store.get("incident_playbook", body.playbook_id)
             if not book or book["site_id"] != row["site_id"] or not book["enabled"]:
@@ -393,7 +396,7 @@ class IncidentService:
 
     def check_step(self, id, body, who):
         with self.store.transaction():
-            row = self.get(id, who)
+            row = self.get(id, who, write=True)
             self.expected(row, body.revision)
             if row["status"] in {"resolved", "closed"}:
                 raise SafetyError("incident_already_resolved")
@@ -424,7 +427,7 @@ class IncidentService:
 
     def work_order(self, id, body, who):
         with self.store.transaction():
-            row = self.get(id, who)
+            row = self.get(id, who, write=True)
             self.expected(row, body.revision)
             self.assignee(body.assigned_to, row["site_id"])
             now = utcnow().isoformat()

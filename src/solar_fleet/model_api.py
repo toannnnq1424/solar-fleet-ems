@@ -8,7 +8,7 @@ from pydantic import Field, ValidationError
 from .domain import Model
 from .home_assistant_bridge import HomeAssistantProfile
 from .local_models import ModelCollectionProfile
-from .model_library import RegisterReading, decode, get_profile, plan, profiles
+from .model_library import RegisterReading, decode, get_profile, plan, profile_summaries
 
 
 class ModelSelection(Model):
@@ -23,20 +23,8 @@ class DecodeRequest(ModelSelection):
 def install_model_library(app, controller, user):
     @app.get("/api/model-library")
     def catalog(q: str = Query(default="", max_length=160), who=Depends(user)):
-        rows = []
-        for profile in profiles():
-            if q.casefold() not in " ".join([profile.name, profile.manufacturer, *profile.models]).casefold():
-                continue
-            rows.append(
-                {k: v for k, v in profile.model_dump().items() if k != "fields"}
-                | {
-                    "field_count": len(profile.fields),
-                    "readable_count": sum(f.decode is not None for f in profile.fields),
-                    "hardware_verified": False,
-                    "write_enabled": False,
-                }
-            )
-        return {"profiles": rows, "count": len(rows), "status": "COMMUNITY_CANDIDATES"}
+        rows = profile_summaries(q)
+        return {"profiles": rows, "count": len(rows), "status": "READ_PROFILES"}
 
     def profile_or_404(profile_id, digest=None):
         try:
@@ -70,10 +58,12 @@ def install_model_library(app, controller, user):
 
     @app.post("/api/local-collection/{kind}/validate")
     def validate_collection(kind: str, body: dict, who=Depends(user)):
+        profile = None
         try:
             if kind == "model":
                 config = ModelCollectionProfile.model_validate(body)
                 device_ids = {config.device_id}
+                profile = get_profile(config.profile_id, config.profile_digest)
             elif kind == "home-assistant":
                 config = HomeAssistantProfile.model_validate(body)
                 device_ids = {binding.device_id for binding in config.bindings}
@@ -92,6 +82,12 @@ def install_model_library(app, controller, user):
             device = controller.store.get("device", device_id)
             if not device or device["site_id"] != agent["site_id"] or not who.can_access(device["site_id"]):
                 raise HTTPException(404, "device_not_found")
+            if profile and profile.collection_model:
+                identity = device.get("identity") or {}
+                if (identity.get("vendor") != profile.manufacturer
+                        or identity.get("model") != profile.collection_model
+                        or device.get("type") != "DATA_LOGGER"):
+                    raise HTTPException(409, "collection_model_target_mismatch")
         return {
             "config": config.model_dump(mode="json"),
             "status": "CONFIG_VALID",

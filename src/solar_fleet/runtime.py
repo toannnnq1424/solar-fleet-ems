@@ -6,17 +6,19 @@ import asyncio
 import hashlib
 import json
 import uuid
+from copy import deepcopy
 from datetime import datetime, timedelta
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from pydantic import Field
 
+from .control import binding_fingerprint
 from .domain import Model, Role, SafetyError, Sample, utcnow
 from .rules import RuleAction, RuleForm, evaluate
 from .schedule_planning import require_schedule_source
-from .security import principal
+from .security import authorize_site_write, principal, require_session_principal
 from .storage import encoded
 
 
@@ -37,6 +39,20 @@ class RolloutForm(Model):
 class RolloutConfirmation(Model):
     digest: str = Field(min_length=64, max_length=64)
     stage: Literal["canary", "remaining"] = "canary"
+
+
+def pending_preview_current(target: dict, now: datetime) -> bool:
+    """Malformed saved previews are blocked, never a 500 or an assumed timezone."""
+    plan = target.get("plan")
+    if target.get("status") != "READY" or not isinstance(plan, dict):
+        return False
+    if any(not isinstance(plan.get(key), str) or not plan[key] for key in ("id", "digest", "expires_at")):
+        return False
+    try:
+        expiry = datetime.fromisoformat(plan["expires_at"])
+        return expiry.tzinfo is not None and expiry.utcoffset() is not None and expiry > now
+    except (ValueError, TypeError, OverflowError):
+        return False
 
 
 class Runtime:
@@ -96,7 +112,7 @@ class Runtime:
             if not plan["enabled"] or plan.get("archived"):
                 continue
             user = principal(self.store, plan["updated_by"])
-            if not user or user.role == Role.VIEWER or not user.can_access(plan["site_id"]):
+            if not user or user.role == Role.VIEWER or not user.can_control(plan["site_id"]):
                 continue
             site = {
                 **(self.store.get("site", plan["site_id"]) or {}),
@@ -158,7 +174,7 @@ class Runtime:
             if policy.get("archived") or not policy["enabled"] or policy["channel"] != "in_app":
                 continue
             owner = principal(self.store, policy["updated_by"])
-            if not owner or owner.role == Role.VIEWER or not owner.can_access(policy["site_id"]):
+            if not owner or owner.role == Role.VIEWER or not owner.can_control(policy["site_id"]):
                 continue
             for incident in self.store.list("incident"):
                 if incident["site_id"] != policy["site_id"] or incident["status"] in {"resolved", "closed"}:
@@ -181,7 +197,7 @@ class Runtime:
                 continue
             owner = principal(self.store, monitor["owner_id"])
             row = self.store.get("rule", monitor["id"])
-            if not owner or owner.role == Role.VIEWER or not owner.can_access(monitor["site_id"]) or not row:
+            if not owner or owner.role == Role.VIEWER or not owner.can_control(monitor["site_id"]) or not row:
                 monitor.update(enabled=False, reason="OWNER_REVOKED", since=None)
                 self.store.put("rule_monitor", monitor["id"], monitor)
                 continue
@@ -267,16 +283,82 @@ def install_runtime(app, controller, user):
             raise HTTPException(403, "operator_required")
         return who
 
-    def scoped(row, who):
+    def scoped(row, who, *, write=False):
         if not row:
             raise HTTPException(404)
         if not all(who.can_access(id) for id in (row.get("site_ids") or [row.get("site_id")])):
             raise HTTPException(403, "site_access_denied")
+        if write:
+            for site_id in row.get("site_ids") or [row.get("site_id")]:
+                authorize_site_write(who, site_id)
+
+    def rollout_guard(id, request, who, *, execution=False):
+        token = request.cookies.get("solar_session")
+        expected = store.get("rollout", id)
+        scoped(expected, who, write=True)
+        snapshot = deepcopy(expected)
+        contexts = []
+        for target in expected["targets"]:
+            device = controller.device(target["device_id"])
+            contexts.append((
+                target, binding_fingerprint(device),
+                deepcopy(store.get("integration", device.integration_id)),
+                controller.engine.capability(device, target["intent"]).model_copy(deep=True),
+                controller.adapters.get(device.integration_id),
+                deepcopy(store.get("site", device.site_id)),
+            ))
+
+        def semantic(row):
+            return {
+                **{key: value for key, value in row.items() if key not in ("state", "targets")},
+                "targets": [
+                    {key: value for key, value in target.items()
+                     if key not in ("status", "reason", "command_id")}
+                    for target in row["targets"]
+                ],
+            }
+
+        def check(*, reserving=False):
+            require_session_principal(store, token, who)
+            current = store.get("rollout", id)
+            if execution:
+                dispatch_state = "CANARY_RUNNING" if snapshot["state"] == "PREVIEWED" else "RUNNING"
+                allowed = {dispatch_state}
+                if reserving:
+                    # The engine claims synchronously before the first target's
+                    # command ID and running state are stored. That allowance
+                    # does not survive into transport or readback.
+                    allowed.add(snapshot["state"])
+                if not current or current.get("state") not in allowed:
+                    raise SafetyError("rollout_execution_stopped")
+                if semantic(current) != semantic(snapshot):
+                    raise SafetyError("rollout_execution_context_changed")
+            elif current != snapshot:
+                raise SafetyError("rollout_context_changed")
+            scoped(snapshot, who, write=True)
+            require_schedule_source(store, snapshot)
+            for index, (target, binding, integration, capability, adapter, site) in enumerate(contexts):
+                device = controller.device(target["device_id"])
+                if adapter is None:
+                    adapter = controller.adapters.get(device.integration_id)
+                    contexts[index] = (target, binding, integration, capability, adapter, site)
+                if (
+                    binding_fingerprint(device) != binding
+                    or store.get("integration", device.integration_id) != integration
+                    or controller.engine.capability(device, target["intent"]) != capability
+                    or (adapter is not None and controller.adapters.get(device.integration_id) is not adapter)
+                    or store.get("site", device.site_id) != site
+                ):
+                    raise SafetyError("rollout_target_context_changed")
+                if not who.can_access(device.site_id) or device.site_id != target["site_id"]:
+                    raise SafetyError("site_access_denied")
+
+        return check
 
     @app.post("/api/rules/{id}/monitor")
     async def monitor(id: str, body: MonitorForm, who=Depends(operator)):
         rule = store.get("rule", id)
-        scoped(rule, who)
+        scoped(rule, who, write=True)
         row = {
             "id": id,
             "site_id": rule["site_id"],
@@ -332,6 +414,7 @@ def install_runtime(app, controller, user):
             device = controller.device(action.device_id)
             if not who.can_access(device.site_id):
                 raise HTTPException(403, "site_access_denied")
+            authorize_site_write(who, device.site_id)
             site_ids.add(device.site_id)
             cap = controller.capability(device, action.intent)
             reason = None
@@ -369,14 +452,17 @@ def install_runtime(app, controller, user):
         return row
 
     @app.post("/api/rollouts/{id}/preview")
-    async def preview(id: str, who=Depends(operator)):
+    async def preview(id: str, request: Request, who=Depends(operator)):
+        check = rollout_guard(id, request, who)
         async with runtime.lock:
+            check()
             row = store.get("rollout", id)
-            scoped(row, who)
+            scoped(row, who, write=True)
             require_schedule_source(store, row)
             if row["owner_id"] != who.id or row["state"] not in {"DRAFT", "PREVIEWED", "CANARY_VERIFIED"}:
                 raise SafetyError("rollout_state_or_owner_invalid")
             targets = []
+            plans = []
             for target in row["targets"]:
                 if target.get("command_id"):
                     targets.append(target)
@@ -384,23 +470,39 @@ def install_runtime(app, controller, user):
                 target = {k: v for k, v in target.items() if k not in {"plan", "reason"}}
                 try:
                     plan = await controller.engine.preview(
-                        who, target["device_id"], target["intent"], target["parameters"]
+                        who, target["device_id"], target["intent"], target["parameters"],
+                        revalidate=check, persist=False,
                     )
+                    plans.append(plan)
                     target.update(plan=plan.model_dump(mode="json"), status="READY", reason=None)
                 except SafetyError as exc:
+                    check()
                     target.update(status="BLOCKED", reason=str(exc))
                 targets.append(target)
+            check()
             row["targets"] = targets
             row["digest"] = hashlib.sha256(encoded(targets).encode()).hexdigest()
             row["state"] = "CANARY_VERIFIED" if any(t.get("command_id") for t in targets) else "PREVIEWED"
-            store.put("rollout", id, row)
+            with store.transaction():
+                for plan in plans:
+                    device = controller.device(plan.device_id)
+                    controller.engine.validate(who, device, plan.capability, plan.parameters)
+                    if utcnow() >= plan.expires_at:
+                        raise SafetyError("plan_expired")
+                    controller.engine.assert_clear(plan.device_id)
+                    controller.engine.persist_preview(plan)
+                store.put("rollout", id, row)
             return row
 
     @app.post("/api/rollouts/{id}/confirm")
-    async def confirm(id: str, body: RolloutConfirmation, who=Depends(operator)):
+    async def confirm(id: str, body: RolloutConfirmation, request: Request, who=Depends(operator)):
+        check = rollout_guard(id, request, who)
         async with runtime.lock:
+            check()
+            if not controller.engine.writes_enabled:
+                raise SafetyError("controller_is_read_only")
             row = store.get("rollout", id)
-            scoped(row, who)
+            scoped(row, who, write=True)
             require_schedule_source(store, row)
             if row["owner_id"] != who.id or row["digest"] != body.digest:
                 raise SafetyError("rollout_digest_or_owner_mismatch")
@@ -415,17 +517,19 @@ def install_runtime(app, controller, user):
             ):
                 raise SafetyError("canary_not_verified")
             pending = [t for t in row["targets"] if not t.get("command_id")]
-            if not pending or any(
-                t["status"] != "READY" or datetime.fromisoformat(t["plan"]["expires_at"]) <= utcnow()
-                for t in pending
-            ):
+            now = utcnow()
+            if not pending or any(not pending_preview_current(target, now) for target in pending):
                 raise SafetyError("rollout_preview_required_for_all_targets")
             selected = pending[:1] if body.stage == "canary" else pending
+            execution_guard = rollout_guard(id, request, who, execution=True)
+
             for target in selected:
                 plan = target["plan"]
                 try:
                     command = await controller.engine.confirm(
-                        who, plan["id"], plan["digest"], "rollout_" + plan["id"]
+                        who, plan["id"], plan["digest"], "rollout_" + plan["id"],
+                        execution_guard=execution_guard,
+                        claim_guard=lambda: execution_guard(reserving=True),
                     )
                     target.update(command_id=command["id"], status=command["status"])
                 except SafetyError as exc:
@@ -438,10 +542,11 @@ def install_runtime(app, controller, user):
             return row
 
     @app.post("/api/rollouts/{id}/cancel")
-    async def cancel(id: str, who=Depends(operator)):
+    async def cancel(id: str, request: Request, who=Depends(operator)):
         async with runtime.lock:
+            require_session_principal(store, request.cookies.get("solar_session"), who)
             row = store.get("rollout", id)
-            scoped(row, who)
+            scoped(row, who, write=True)
             if row["owner_id"] != who.id:
                 raise HTTPException(403, "rollout_owner_required")
             if row["state"] == "VERIFIED":

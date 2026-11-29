@@ -14,7 +14,7 @@ from datetime import datetime, time, timedelta
 from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from .domain import utcnow
@@ -319,49 +319,50 @@ def install_tariff_engine(app, controller, user):
     @app.get("/api/sites/{site_id}/tariff-analysis")
     def get_site_tariff_analysis(
         site_id: str,
+        request: Request,
         customer_class: str = "MANUFACTURING",
         voltage_tier: str = "MEDIUM_VOLTAGE_22_110KV",
         who=Depends(user),
     ):
-        site = controller.store.get("site", site_id)
-        if not site or not who.can_access(site_id):
-            raise HTTPException(404, "site_not_found")
+        from .import_tariffs import price_observations
+        from .observed_energy import integrate_directional_power
+        from .security import require_session_principal
 
-        tz = site.get("timezone", "Asia/Ho_Chi_Minh")
         now = utcnow()
         start = now - timedelta(days=30)
-
-        # Retrieve grid active import samples
-        import_samples = []
-        for dev in controller.store.list("device"):
-            if dev.get("site_id") == site_id:
-                dev_samples = controller.store.report_samples(dev["id"], start, now, "grid_w", 5000)
-                for s in dev_samples:
-                    if s.get("value") is not None and s["value"] > 0:
-                        try:
-                            st = datetime.fromisoformat(s["source_timestamp"])
-                            # Convert 5-min or 15-min sample W to kWh: W * (5/60)/1000
-                            import_samples.append((st, s["value"] * (5.0 / 60.0) / 1000.0))
-                        except Exception:
-                            continue
-
-        # If no telemetry samples exist yet, provide estimated profile based on site capacity
-        if not import_samples:
-            pv_cap = float(site.get("pv_capacity_kwp") or 50.0)
-            base_kw = pv_cap * 0.6
-            for d in range(30):
-                day_start = (now - timedelta(days=30 - d)).replace(minute=0, second=0, microsecond=0)
-                for h in range(24):
-                    st = day_start + timedelta(hours=h)
-                    # Simulated diurnal industrial load
-                    h_factor = 0.4 if h < 6 or h >= 22 else 1.1 if 8 <= h <= 17 else 0.8
-                    import_samples.append((st, base_kw * h_factor))
-
-        return analyze_site_tariff(
-            site_id=site_id,
-            customer_class=customer_class,
-            voltage_tier=voltage_tier,
-            hourly_grid_import_kwh=import_samples,
-            total_reactive_kvarh=sum(kwh for _, kwh in import_samples) * 0.35,  # estimated Q
-            timezone=tz,
-        )
+        # Do not sum overlapping inverter/meter boundaries. The billing meter
+        # must be explicitly selected in site configuration.
+        with controller.store.transaction():
+            require_session_principal(controller.store, request.cookies.get("solar_session"), who)
+            site = controller.store.get("site", site_id)
+            if not site or not who.can_access(site_id):
+                raise HTTPException(404, "site_not_found")
+            meter_id = site.get("billing_meter_device_id")
+            meter = controller.store.get("device", meter_id) if meter_id else None
+            if not meter or meter.get("site_id") != site_id:
+                raise HTTPException(422, "site_billing_meter_required")
+            rows = controller.store.report_samples(meter_id, start, now, "grid_import_w", 10001)
+            revision = controller.store.object_revisions({"site": [site_id]})["site"][site_id]
+        if len(rows) > 10000:
+            raise HTTPException(422, "tariff_history_limit; reviewed_rollup_required")
+        result = integrate_directional_power(rows, "grid_import_w", start, now)
+        costs = price_observations(result, site.get("import_tariff_versions", []))
+        return {
+            **costs,
+            "site_revision": revision,
+            "method": result["method"],
+            "binding_ids": sorted({r["binding_id"] for r in rows if r.get("binding_id")}),
+            "priced_coverage": costs["priced_seconds"] / (now - start).total_seconds(),
+            "site_id": site_id,
+            "status": "PARTIAL_OBSERVATIONS" if result["energy_kwh"] is not None else "INSUFFICIENT_DATA",
+            "meter_device_id": meter_id,
+            "window_start": start.isoformat(),
+            "window_end": now.isoformat(),
+            "observed_import_kwh": result["energy_kwh"],
+            "coverage": result["coverage"],
+            "total_active_bill_vnd": None,
+            "solar_savings_vnd": None,
+            "power_factor_analysis": None,
+            "peak_shaving_opportunity": None,
+            "reason": "Observed import cost estimate only; unaligned or unpriced intervals excluded. Not a utility bill.",
+        }

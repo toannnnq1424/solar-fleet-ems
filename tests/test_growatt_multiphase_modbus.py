@@ -346,4 +346,3 @@ def test_api_growatt_multiphase_decode_faults(local):
     assert len(alarms) == 2
     assert any(a["code"] == "MasterForceINVFault" and a["severity"] == "CRITICAL" for a in alarms)
     assert any(a["code"] == "PV1_VoltLowWarn" and a["severity"] == "WARNING" for a in alarms)
-

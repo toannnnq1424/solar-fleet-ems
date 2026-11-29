@@ -44,12 +44,12 @@ def test_solarman_v5_frame_encoding():
     assert frame[-2] == calc_checksum
 
 
-def test_solarman_v5_frame_decoding():
+@pytest.mark.parametrize("func_code", [3, 4])
+def test_solarman_v5_frame_decoding(func_code):
     """Verify decoding a valid Solarman V5 frame with register values."""
     logger_serial = 2712345678
     # Construct a valid simulated response frame
     slave_id = 1
-    func_code = 3
     # 2 registers: [1000, 250] -> 4 bytes
     reg_bytes = struct.pack(">HH", 1000, 250)
     mb_data = bytes([slave_id, func_code, len(reg_bytes)]) + reg_bytes
@@ -75,6 +75,7 @@ def test_solarman_v5_frame_decoding():
         expected_slave_id=1,
         expected_sequence=1,
         expected_quantity=2,
+        expected_function_code=func_code,
     )
     for expected in (
         {"expected_logger_serial": 1},
@@ -83,11 +84,33 @@ def test_solarman_v5_frame_decoding():
         {"expected_quantity": 3},
     ):
         with pytest.raises(VendorError, match="mismatch"):
-            SolarmanV5Frame.decode_response(valid_frame, **expected)
+            SolarmanV5Frame.decode_response(valid_frame, expected_function_code=func_code, **expected)
     assert result["logger_serial"] == logger_serial
     assert result["slave_id"] == 1
-    assert result["function_code"] == 3
+    assert result["function_code"] == func_code
     assert result["registers"] == [1000, 250]
+    with pytest.raises(VendorError, match="unexpected_modbus_response"):
+        SolarmanV5Frame.decode_response(valid_frame, expected_function_code=7-func_code)
+
+
+@pytest.mark.asyncio
+async def test_mixed_sungrow_register_kinds_are_polled_separately(monkeypatch):
+    from solar_fleet.adapters.modbus_local import ModbusTcpPoller
+
+    poller = ModbusTcpPoller("fixture", "192.0.2.20", vendor="sungrow",
+                             model_series="SG110CX", request_delay=0)
+    calls = []
+
+    async def read(address, count, code):
+        calls.append((address, count, code))
+        return [100] * count
+
+    monkeypatch.setattr(poller, "_read_register_block", read)
+    snapshot = await poller.read_telemetry()
+    assert snapshot.online
+    assert any(address == 4999 and code == 4 for address, _, code in calls)
+    assert (6000, 2, 3) in calls
+    assert all(code == (3 if address >= 6000 else 4) for address, _, code in calls)
 
 
 def test_solarman_v5_corrupted_frame_rejection():

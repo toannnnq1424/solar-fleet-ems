@@ -8,20 +8,57 @@ import json
 import math
 import sqlite3
 import uuid
-from datetime import datetime
-from typing import Literal
+from datetime import date, datetime, timedelta
+from statistics import mean
+from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import Depends, HTTPException, Request, Response
 from pydantic import ConfigDict, Field, SecretStr, ValidationError, field_validator, model_validator
 
+from .deye_connection import require_managed_application
 from .domain import Model, Role, SafetyError, Sample, utcnow
+from .equipment_relationships import EquipmentRelationships
 from .operational_views import OperationalViews, period_bounds
+from .plant_benchmark import benchmark_energy, custom_period
 from .providers import PROVIDERS
 from .rules import RuleForm, evaluate
-from .security import create_user
+from .security import (
+    authorize_site_write,
+    create_user,
+    principal,
+    redact,
+    require_session_principal,
+    session_user,
+)
 
 WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+class NotificationConfigForm(Model):
+    smtp_host: str = Field(default="", max_length=253)
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_user: str = Field(default="", max_length=254)
+    smtp_password: SecretStr | None = None
+    smtp_tls: bool = True
+    from_address: str = Field(default="", max_length=254)
+    recipients_alarm: list[str] = Field(default_factory=list, max_length=100)
+    recipients_report: list[str] = Field(default_factory=list, max_length=100)
+    enabled: bool = False
+    email_enabled: bool = False
+    zalo_webhook: SecretStr | None = None
+    telegram_bot_token: SecretStr | None = None
+    telegram_chat_id: str = Field(default="", max_length=100)
+
+
+class DeclaredSiteSpecs(Model):
+    """User-declared inventory only; never a dispatch or billing configuration."""
+
+    plant_type: Literal["ROOFTOP_CI", "RESIDENTIAL", "GROUND_MOUNT", "AGRIVOLTAICS"] | None = None
+    battery_capacity_kwh: float | None = Field(default=None, ge=0, le=10_000_000, allow_inf_nan=False)
+    grid_limit_kw: float | None = Field(default=None, ge=0, le=10_000_000, allow_inf_nan=False)
+    tariff_type: Literal["TOU_INDUSTRIAL", "TOU_COMMERCIAL", "FLAT_RATE"] | None = None
+    inverter_vendor: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class SiteForm(Model):
@@ -33,6 +70,7 @@ class SiteForm(Model):
     capacity_kwp: float | None = Field(default=None, ge=0, le=10_000_000, allow_inf_nan=False)
     latitude: float | None = Field(default=None, ge=-90, le=90, allow_inf_nan=False)
     longitude: float | None = Field(default=None, ge=-180, le=180, allow_inf_nan=False)
+    declared_specs: DeclaredSiteSpecs | None = None
 
     @field_validator("timezone")
     @classmethod
@@ -62,6 +100,63 @@ class IntegrationForm(Model):
 
 class Enabled(Model):
     enabled: bool
+
+
+class StationComparisonPreference(Model):
+    site_ids: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(min_length=2, max_length=4)
+    interval: Literal["week", "month"]
+    summary: Literal["total", "average", "off"]
+
+    @field_validator("site_ids")
+    @classmethod
+    def distinct_sites(cls, values):
+        if len(set(values)) != len(values):
+            raise ValueError("comparison plants must be distinct")
+        return values
+
+
+class ReportScheduleForm(StationComparisonPreference):
+    name: str = Field(min_length=1, max_length=100)
+    timezone: str = Field(min_length=1, max_length=80)
+
+    @field_validator("name")
+    @classmethod
+    def nonblank_name(cls, name):
+        if not name.strip():
+            raise ValueError("blank_report_schedule_name")
+        return name.strip()
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_timezone(cls, value):
+        return SiteForm.timezone_valid(value)
+
+
+class ReportScheduleRevision(Model):
+    revision: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class ReportScheduleUpdate(ReportScheduleRevision):
+    enabled: bool
+
+
+class ReportScheduleEdit(ReportScheduleForm, ReportScheduleRevision):
+    pass
+
+
+class ReportScheduleReview(ReportScheduleRevision):
+    period_start: date
+
+
+def previous_report_period(interval, timezone, now):
+    today = now.astimezone(ZoneInfo(timezone)).date()
+    if interval == "week":
+        current_start = today - timedelta(days=today.weekday())
+        start = current_start - timedelta(days=7)
+    else:
+        current_start = today.replace(day=1)
+        start = (current_start - timedelta(days=1)).replace(day=1)
+    return {"start": start.isoformat(), "end": (current_start - timedelta(days=1)).isoformat()}
 
 
 class RecordForm(Model):
@@ -184,6 +279,7 @@ def csv_text(rows, columns):
     writer = csv.writer(stream)
     writer.writerow(columns)
     for row in rows:
+        row = redact(row)
         values = []
         for key in columns:
             value = row.get(key)
@@ -196,13 +292,15 @@ def csv_text(rows, columns):
     return "\ufeff" + stream.getvalue()
 
 
-def install_workspaces(app, controller, user, admin):
+def install_workspaces(app, controller, user, admin, fleet_operations):
     store = controller.store
     views = OperationalViews(controller)
 
-    def site_access(id, who):
+    def site_access(id, who, *, write=False):
         if not who.can_access(id):
             raise HTTPException(403, "site_access_denied")
+        if write:
+            authorize_site_write(who, id)
         row = store.get("site", id)
         if row is None:
             raise HTTPException(404, "site_not_found")
@@ -216,8 +314,8 @@ def install_workspaces(app, controller, user, admin):
     def assignee(value, site_id):
         if not value:
             return
-        row = store.db.execute("SELECT sites,active FROM users WHERE id=?", (value,)).fetchone()
-        if row is None or not row["active"] or not ({site_id, "*"} & set(json.loads(row["sites"]))):
+        person = principal(store, value)
+        if person is None or not person.can_control(site_id):
             raise SafetyError("assignee_not_authorized_for_site")
 
     @app.get("/api/providers")
@@ -272,6 +370,8 @@ def install_workspaces(app, controller, user, admin):
         if row is None:
             raise HTTPException(404)
         row["enabled"] = body.enabled
+        if body.enabled:
+            require_managed_application(store, row)
         store.put("integration", id, row)
         old = controller.adapters.pop(id, None)
         if old:
@@ -317,11 +417,16 @@ def install_workspaces(app, controller, user, admin):
             store.audit("operations", {"event": "site_profile_updated", "operator": who.id}, id)
         return site
 
-    @app.get("/api/sites/{id}/overview-summary")
-    async def site_overview_summary(id: str, who=Depends(user)):
+    @app.get("/api/sites/{id}/vendor-report")
+    async def site_vendor_report(id: str, who=Depends(user)):
         site_access(id, who)
-        result = views.overview(id)
-        weather = await site_weather(id, who)
+        return {"report": controller.reported_station(id)}
+
+    @app.get("/api/sites/{id}/overview-summary")
+    async def site_overview_summary(id: str, request: Request, who=Depends(user)):
+        site_access(id, who)
+        result = views.overview(id, fleet_operations)
+        weather = await site_weather(id, request, who)
         current = weather.get("current") or {}
         forecast_from_weather = [
             {
@@ -348,9 +453,19 @@ def install_workspaces(app, controller, user, admin):
         }
         return result
 
+    @app.post("/api/sites/{id}/overview-reading")
+    async def read_site_overview(id: str, request: Request, who=Depends(user)):
+        def authorize():
+            require_session_principal(store, request.cookies.get("solar_session"), who)
+            site_access(id, who)
+
+        selected = await fleet_operations.read_station_overview(id, utcnow(), authorize)
+        return {"report": selected["report"], "refresh_after": selected["refresh_after"],
+                **({"prior": selected["prior"]} if "prior" in selected else {})}
+
     @app.post("/api/sites/{id}/quick-preset")
     async def apply_site_quick_preset(id: str, body: dict, who=Depends(operator)):
-        site_access(id, who)
+        site_access(id, who, write=True)
         raise SafetyError("select_device_and_preview_intent_required")
 
     @app.get("/api/sites/{id}/telemetry-timeseries")
@@ -408,7 +523,7 @@ def install_workspaces(app, controller, user, admin):
 
     @app.post("/api/sites/{id}/diagnostics-checklist")
     async def update_site_diagnostics(id: str, body: CommissionCheck, who=Depends(operator)):
-        site_access(id, who)
+        site_access(id, who, write=True)
         if body.site_id != id:
             raise HTTPException(422, "site_identity_mismatch")
         return await commissioning(body, who)
@@ -416,11 +531,27 @@ def install_workspaces(app, controller, user, admin):
     @app.get("/api/sites/{id}/network-status")
     async def get_site_network_status(id: str, who=Depends(user)):
         site_access(id, who)
-        agents = [
-            {k: a.get(k) for k in ("id", "name", "site_id", "enabled", "last_heartbeat", "last_seen")}
-            for a in store.list("agent")
-            if a.get("site_id") == id
-        ]
+        scoped_agents = [row for row in store.list("agent") if row.get("site_id") == id]
+        now = utcnow()
+        agents = []
+        for row in scoped_agents:
+            agent = {k: row.get(k) for k in ("id", "name", "site_id", "enabled", "last_heartbeat", "last_seen")}
+            agent["local_collector"] = row.get("local_collector") is True
+            # The authenticated inbox writes these fields together on a newly accepted batch.
+            # This is the controller receipt time, independent of the ages of the points.
+            agent["last_upload_received_at"] = None
+            seen = row.get("last_seen")
+            sequence = row.get("last_sequence")
+            if (not agent["local_collector"] and isinstance(seen, str) and type(sequence) is int
+                    and sequence > 0 and row.get("last_digest")):
+                try:
+                    received = datetime.fromisoformat(seen)
+                except ValueError:
+                    pass
+                else:
+                    if received.tzinfo is not None and received <= now:
+                        agent["last_upload_received_at"] = seen
+            agents.append(agent)
         profiles = [
             r for r in store.list("network_profile") if r.get("site_id") == id and not r.get("archived")
         ]
@@ -442,31 +573,97 @@ def install_workspaces(app, controller, user, admin):
         }
 
     @app.get("/api/fleet/plants-benchmarking")
-    async def fleet_plants_benchmarking(who=Depends(user)):
+    def fleet_plants_benchmarking(
+        request: Request, who=Depends(user),
+        period: Literal["today", "week", "month", "year", "custom"] | None = None,
+        start_day: str | None = None, end_day: str | None = None,
+    ):
+        custom = custom_period(start_day, end_day) if period == "custom" else None
+        if custom is None and (start_day is not None or end_day is not None):
+            raise HTTPException(422, "plant_benchmark_invalid_period")
         rows = []
+        devices = controller.devices()
+        inventory = {}
+        for device in devices:
+            inventory.setdefault(device.site_id, []).append(device)
+        tick = utcnow()
         for raw in store.list("site"):
-            if not who.can_access(raw["id"]):
+            site_id = raw["id"]
+            if not who.can_access(site_id):
                 continue
-            site = views.site(raw["id"])
-            total = views.energy(site["id"], *period_bounds(site, "today"))["pv"]["wh"]
-            capacity = site.get("capacity_kwp")
-            yield_kwh = views.kw(total)
-            rows.append(
-                {
-                    **site,
-                    "today_yield_kwh": yield_kwh,
-                    "specific_yield_kwh_per_kwp": yield_kwh / capacity
-                    if yield_kwh is not None and capacity
-                    else None,
-                    "performance_ratio_pct": None,
-                    "status": "IRRADIANCE_REFERENCE_REQUIRED",
-                }
+            scoped = inventory.get(site_id, [])
+            report = fleet_operations.monitoring_station_report(
+                site_id, tick, devices=scoped, inventory=[device.model_dump(mode="json") for device in scoped],
             )
-        valid = [r["specific_yield_kwh_per_kwp"] for r in rows if r["specific_yield_kwh_per_kwp"] is not None]
+            site = views.display_site(site_id, report or {})
+            capacity = site.get("capacity_kwp")
+            if not (type(capacity) in (int, float) and 0 <= capacity < math.inf):
+                capacity = None
+            capacity_source = site["metadata_sources"].get("capacity_kwp") if capacity is not None else None
+            if capacity is not None and capacity_source is None:
+                capacity_source = "DECLARED"
+            fresh = report if report and report.get("receipt_expired") is False else {}
+            if not capacity and fresh.get("pv_capacity_kw") is not None:
+                capacity, capacity_source = fresh["pv_capacity_kw"], "VENDOR_REPORTED"
+
+            start, now = period_bounds(site, "today", tick)
+            energy = {}
+            if period is not None:
+                history = controller.station_reads
+                context = history.energy_context(site_id, report, who, devices=devices, monitoring=True)
+                energy = benchmark_energy(fresh, history.energy_days(site_id, context, now), now.astimezone(start.tzinfo),
+                                          period, custom, source_zone=context.zone if context else None)
+                if not context or not context.available:
+                    energy["history_request"] = None
+                yield_kwh, yield_source = energy["period_yield_kwh"], energy["yield_source"]
+                yield_day = energy["period_end"] if yield_kwh is not None else None
+            else:
+                today = fresh.get("periods", {}).get("today", {})
+                day = fresh.get("calendar_day") or (fresh.get("source_clock") or "")[:10]
+                yield_kwh = today.get("generation_kwh") if day and today.get("start_date") == today.get("end_date") == day else None
+                yield_source = "VENDOR_REPORTED" if yield_kwh is not None else None
+                yield_day = day if yield_kwh is not None else None
+
+            if period in (None, "today"):
+                pv = views.kw(views.energy_metric("pv", devices, site_id, start, now)["wh"])
+                if pv is not None and 0 <= pv < math.inf and (period is None or start.date().isoformat() == energy["period_end"]):
+                    yield_kwh, yield_source, yield_day = pv, "CANONICAL", start.date().isoformat()
+                    if energy:
+                        energy.update(period_yield_kwh=pv, yield_source=yield_source, observed_days=1, history_request=None)
+            full = not energy or energy["observed_days"] == energy["requested_days"]
+            specific = yield_kwh / capacity if yield_kwh is not None and capacity and full else None
+            if specific is not None and not math.isfinite(specific):
+                specific = None
+            rows.append({
+                **site,
+                "capacity_kwp": capacity,
+                "capacity_source": capacity_source,
+                "today_yield_kwh": yield_kwh if period in (None, "today") else None,
+                "yield_source": yield_source,
+                "yield_day": yield_day,
+                "specific_yield_kwh_per_kwp": specific,
+                "performance_ratio_pct": None,
+                "status": "IRRADIANCE_REFERENCE_REQUIRED",
+                **energy,
+            })
+        complete = [row for row in rows if row["specific_yield_kwh_per_kwp"] is not None]
+        same_calendar = period is None or len({(row["period_start"], row["period_end"]) for row in complete}) <= 1
+        coverage = {
+            "with_capacity": sum((row["capacity_kwp"] or 0) > 0 for row in rows),
+            "with_daily_yield": sum(row["today_yield_kwh"] is not None for row in rows),
+            "with_specific_yield": len(complete),
+        }
+        if period is not None:
+            coverage["with_period_yield"] = sum(row["period_yield_kwh"] is not None for row in rows)
+            coverage["with_full_period"] = sum(row["observed_days"] == row["requested_days"] for row in rows)
+            require_session_principal(store, request.cookies.get("solar_session"), who)
         return {
             "total_plants": len(rows),
+            "coverage": coverage,
             "fleet_avg_pr_pct": None,
-            "fleet_avg_specific_yield": sum(valid) / len(valid) if valid else None,
+            "fleet_avg_specific_yield": (
+                mean(row["specific_yield_kwh_per_kwp"] for row in complete) if complete and same_calendar else None
+            ),
             "plants": rows,
             "top_performers": [],
             "underperformers": [],
@@ -488,7 +685,7 @@ def install_workspaces(app, controller, user, admin):
         for raw in store.list("site"):
             if not who.can_access(raw["id"]):
                 continue
-            site = views.site(raw["id"])
+            site = views.display_site(raw["id"])
             lat = site.get("latitude")
             key = (
                 "unknown" if lat is None else "north" if lat >= 19 else "central" if lat >= 13.5 else "south"
@@ -514,8 +711,8 @@ def install_workspaces(app, controller, user, admin):
         return {
             "total_sites": len(sites),
             "total_inverters": sum(d.type == "INVERTER" for d in devices),
-            "total_bess_systems": sum(d.type == "BATTERY" for d in devices),
-            "total_smart_meters": sum(d.type == "METER" for d in devices),
+            "total_bess_systems": sum(d.type in {"BATTERY", "BATTERY_BANK"} for d in devices),
+            "total_smart_meters": sum(d.type in {"METER", "SMART_METER"} for d in devices),
             "sites": [
                 {
                     **s,
@@ -533,25 +730,38 @@ def install_workspaces(app, controller, user, admin):
         return views.topology(site_id)
 
     @app.get("/api/fleet/devices-overview")
-    async def fleet_devices_overview(who=Depends(user)):
-        rows = [views.equipment(d) for d in controller.devices() if who.can_access(d.site_id)]
+    async def fleet_devices_overview(site_id: str | None = None, who=Depends(user)):
+        if site_id:
+            site_access(site_id, who)
+        sites = [
+            {key: site.get(key) for key in ("id", "name", "vendor")}
+            for site in controller.store.list("site")
+            if who.can_access(site["id"]) and (not site_id or site["id"] == site_id)
+        ]
+        devices = [d for d in controller.devices()
+                   if who.can_access(d.site_id) and (not site_id or d.site_id == site_id)]
+        relationships = EquipmentRelationships(controller).display_links(devices)
+        rows = [views.equipment(d, relationships) for d in devices]
         return {
+            "sites": sites,
             "devices": rows,
             "summary": {
                 "total_devices": len(rows),
-                "online_count": sum(d["online"] for d in rows),
+                "online_count": sum(d.get("online") is True for d in rows),
+                "unknown_connectivity_count": sum(d.get("online") is None for d in rows),
                 "offline_count": sum(d["status"] == "OFFLINE" for d in rows),
                 "unknown_count": sum(d["status"] == "UNKNOWN" for d in rows),
-                "warning_count": 0,
+                # No complete device alarm coverage is established by inventory.
+                "warning_count": None,
                 "commissioned_count": sum(d["commissioned"] for d in rows),
                 "by_type": {
-                    key: sum(d["type"] == kind for d in rows)
-                    for key, kind in [
-                        ("inverters", "INVERTER"),
-                        ("batteries", "BATTERY"),
-                        ("meters", "METER"),
-                        ("loggers", "LOGGER"),
-                        ("weather", "WEATHER"),
+                    key: sum(d["type"] in kinds for d in rows)
+                    for key, kinds in [
+                        ("inverters", {"INVERTER"}),
+                        ("batteries", {"BATTERY", "BATTERY_BANK"}),
+                        ("meters", {"METER", "SMART_METER"}),
+                        ("loggers", {"LOGGER", "DATA_LOGGER"}),
+                        ("weather", {"WEATHER"}),
                     ]
                 },
             },
@@ -587,19 +797,24 @@ def install_workspaces(app, controller, user, admin):
     async def get_control_device_state(device_id: str, who=Depends(user)):
         device = controller.device(device_id)
         site_access(device.site_id, who)
-        return views.control_state(device, who)
+        state = views.control_state(device, who)
+        state["safety"]["scope_control_allowed"] = who.can_control(device.site_id)
+        return state
 
     @app.post("/api/control/execute")
-    async def execute_control_command(payload: dict, who=Depends(operator)):
+    async def execute_control_command(payload: dict, request: Request, who=Depends(operator)):
         # All UI entry points share the exact capability/identity/freshness engine.
         device = controller.device(payload.get("device_id", ""))
         site_access(device.site_id, who)
         if payload.get("plan_id"):
+            token = request.cookies.get("solar_session")
             return await controller.engine.confirm(
-                who, payload["plan_id"], payload.get("digest", ""), payload.get("idempotency_key", "")
+                who, payload["plan_id"], payload.get("digest", ""), payload.get("idempotency_key", ""),
+                execution_guard=lambda: require_session_principal(store, token, who),
             )
         return await controller.engine.preview(
-            who, device.id, payload.get("intent", ""), payload.get("parameters", {})
+            who, device.id, payload.get("intent", ""), payload.get("parameters", {}),
+            revalidate=lambda: require_session_principal(store, request.cookies.get("solar_session"), who),
         )
 
     @app.get("/api/control/journal/{device_id}")
@@ -654,13 +869,13 @@ def install_workspaces(app, controller, user, admin):
             for r in store.db.execute("SELECT id,sites FROM users WHERE active=1")
             if "*" in who.site_ids or {"*", *who.site_ids} & set(json.loads(r["sites"]))
         ]
-        return result
+        return redact(result)
 
     @app.post("/api/records/{kind}", status_code=201)
     async def create_record(kind: str, body: RecordForm, who=Depends(operator)):
         if kind not in {"incident", "work_order"}:
             raise HTTPException(404)
-        site_access(body.site_id, who)
+        site_access(body.site_id, who, write=True)
         assignee(body.assigned_to, body.site_id)
         if body.device_id and controller.device(body.device_id).site_id != body.site_id:
             raise SafetyError("device_site_mismatch")
@@ -669,7 +884,7 @@ def install_workspaces(app, controller, user, admin):
             if kind != "work_order" or not linked or linked["site_id"] != body.site_id:
                 raise SafetyError("incident_site_mismatch")
         if kind == "incident":
-            return controller.incidents.create_manual(body, who)
+            return redact(controller.incidents.create_manual(body, who))
         id, now = uuid.uuid4().hex, utcnow().isoformat()
         row = {
             "id": id,
@@ -686,19 +901,19 @@ def install_workspaces(app, controller, user, admin):
             store.audit(
                 "operations", {"event": kind + "_created", "id": id, "operator": who.id}, body.site_id
             )
-        return row
+        return redact(row)
 
     @app.post("/api/records/{kind}/{id}")
     async def update_record(kind: str, id: str, body: RecordUpdate, who=Depends(operator)):
         if kind not in {"incident", "work_order"}:
             raise HTTPException(404)
         if kind == "incident":
-            return controller.incidents.change(id, body, who)
+            return redact(controller.incidents.change(id, body, who))
         with store.transaction():
             row = store.get(kind, id)
             if row is None:
                 raise HTTPException(404)
-            site_access(row["site_id"], who)
+            site_access(row["site_id"], who, write=True)
             assignee(body.assigned_to, row["site_id"])
             if body.revision != row["revision"]:
                 raise SafetyError("record_changed_reload")
@@ -731,11 +946,11 @@ def install_workspaces(app, controller, user, admin):
                 },
                 row["site_id"],
             )
-        return row
+        return redact(row)
 
     @app.post("/api/schedules", status_code=201)
     async def save_schedule(body: ScheduleForm, who=Depends(operator)):
-        site = site_access(body.site_id, who)
+        site = site_access(body.site_id, who, write=True)
         timezone = site.get("timezone")
         try:
             ZoneInfo(timezone or "")
@@ -793,7 +1008,7 @@ def install_workspaces(app, controller, user, admin):
 
     @app.post("/api/schedules/weekly-plan/{site_id}")
     async def save_weekly_plan(site_id: str, payload: dict, who=Depends(operator)):
-        site = site_access(site_id, who)
+        site = site_access(site_id, who, write=True)
         matrix = payload.get("schedule_matrix", {})
         if not isinstance(matrix, dict) or set(matrix) != set(WEEKDAYS):
             raise SafetyError("seven_weekdays_required")
@@ -832,7 +1047,7 @@ def install_workspaces(app, controller, user, admin):
 
     @app.post("/api/schedules/deploy-to-hardware")
     async def deploy_schedule_to_hardware(payload: dict, who=Depends(operator)):
-        site_access(payload.get("site_id", ""), who)
+        site_access(payload.get("site_id", ""), who, write=True)
         raise SafetyError("schedule_compilation_and_rollout_confirmation_required")
 
     @app.post("/api/compatibility")
@@ -858,7 +1073,7 @@ def install_workspaces(app, controller, user, admin):
 
     @app.post("/api/rules", status_code=201)
     async def save_rule(body: RuleForm, who=Depends(operator)):
-        site_access(body.site_id, who)
+        site_access(body.site_id, who, write=True)
         for item in [*body.conditions, *body.actions]:
             device = controller.device(item.device_id)
             if device.site_id != body.site_id:
@@ -885,7 +1100,7 @@ def install_workspaces(app, controller, user, admin):
         row = store.get("rule", id)
         if row is None:
             raise HTTPException(404)
-        site_access(row["site_id"], who)
+        site_access(row["site_id"], who, write=True)
         rule = RuleForm.model_validate({key: row[key] for key in RuleForm.model_fields})
         device_ids = {item.device_id for item in [*rule.conditions, *rule.actions]}
         devices = [controller.device(id) for id in device_ids]
@@ -990,7 +1205,7 @@ def install_workspaces(app, controller, user, admin):
     @app.post("/api/ems/batch-deploy")
     async def ems_batch_deploy(body: BatchDeployForm, who=Depends(operator)):
         for id in body.site_ids:
-            site_access(id, who)
+            site_access(id, who, write=True)
         raise SafetyError("use_rollout_preview_and_confirm")
 
     @app.get("/api/ems/batch-campaigns")
@@ -1007,7 +1222,7 @@ def install_workspaces(app, controller, user, admin):
 
     @app.post("/api/ems/rules-advanced", status_code=201)
     async def ems_save_rule_advanced(body: AdvancedRuleForm, who=Depends(operator)):
-        site_access(body.site_id, who)
+        site_access(body.site_id, who, write=True)
         rule_id = uuid.uuid4().hex
         site_row = store.get("site", body.site_id) or {}
         row = {
@@ -1039,7 +1254,7 @@ def install_workspaces(app, controller, user, admin):
         row = store.get("advanced_rule", id)
         if not row:
             raise HTTPException(404, "rule_not_found")
-        site_access(row["site_id"], who)
+        site_access(row["site_id"], who, write=True)
         raise SafetyError("structured_rule_conditions_and_actions_required")
 
     @app.post("/api/ems/rules/{id}/simulate")
@@ -1091,7 +1306,7 @@ def install_workspaces(app, controller, user, admin):
     async def commissioning(body: CommissionCheck, who=Depends(operator)):
         if who.role not in {Role.INSTALLER, Role.ENGINEER}:
             raise HTTPException(403, "technical_role_required")
-        site_access(body.site_id, who)
+        site_access(body.site_id, who, write=True)
         id = uuid.uuid4().hex
         row = {
             "id": id,
@@ -1149,6 +1364,112 @@ def install_workspaces(app, controller, user, admin):
                 {"event": "user_enabled_changed", "operator": who.id, "user": id, "enabled": body.enabled},
             )
         return {"ok": True}
+
+    @app.get("/api/reports/station-comparison/preference")
+    async def station_comparison_preference(who=Depends(user)):
+        row = store.get("station_comparison_preference", who.id)
+        if row is None:
+            return {"selection": None}
+        selection = StationComparisonPreference.model_validate(row)
+        if any(not who.can_access(id) or store.get("site", id) is None for id in selection.site_ids):
+            return {"selection": None, "scope_changed": True}
+        return {"selection": selection}
+
+    @app.post("/api/reports/station-comparison/preference")
+    async def save_station_comparison_preference(body: StationComparisonPreference, who=Depends(user)):
+        with store.transaction():
+            for id in body.site_ids:
+                site_access(id, who)
+            store.put("station_comparison_preference", who.id, body.model_dump())
+        return {"selection": body}
+
+    @app.delete("/api/reports/station-comparison/preference")
+    async def clear_station_comparison_preference(who=Depends(user)):
+        with store.transaction():
+            store.db.execute("DELETE FROM entities WHERE kind=? AND id=?", ("station_comparison_preference", who.id))
+        return {"ok": True}
+
+    def report_schedule_visible(row, who):
+        return (row["owner"] == who.id and all(who.can_access(id) and store.get("site", id) is not None
+                                               for id in row["site_ids"]))
+
+    def report_schedule_view(row, *, now=None):
+        period = previous_report_period(row["interval"], row["timezone"], now or utcnow())
+        return {**{key: value for key, value in row.items() if key != "owner"}, "period": period,
+                "due": row["enabled"] and row["last_reviewed_period"] != period["start"]}
+
+    @app.get("/api/reports/report-schedules")
+    async def report_schedules(who=Depends(user)):
+        return {"schedules": [report_schedule_view(row) for row in store.list("report_schedule")
+                              if report_schedule_visible(row, who)]}
+
+    @app.get("/api/reports/report-schedules/{id}")
+    async def read_report_schedule(id: str, who=Depends(user)):
+        row = store.get("report_schedule", id)
+        if row is None or not report_schedule_visible(row, who):
+            raise HTTPException(404, "report_schedule_unavailable")
+        return report_schedule_view(row)
+
+    @app.post("/api/reports/report-schedules", status_code=201)
+    async def create_report_schedule(body: ReportScheduleForm, who=Depends(user)):
+        with store.transaction():
+            for id in body.site_ids:
+                site_access(id, who)
+            if sum(row["owner"] == who.id for row in store.list("report_schedule")) >= 12:
+                raise SafetyError("report_schedule_limit")
+            row = {**body.model_dump(), "id": uuid.uuid4().hex, "owner": who.id, "revision": uuid.uuid4().hex,
+                   "enabled": True, "last_reviewed_period": None, "last_reviewed_at": None}
+            store.put("report_schedule", row["id"], row)
+        return report_schedule_view(row)
+
+    def existing_report_schedule(id, revision, who):
+        row = store.get("report_schedule", id)
+        if row is None or not report_schedule_visible(row, who):
+            raise HTTPException(404, "report_schedule_unavailable")
+        if row["revision"] != revision:
+            raise HTTPException(409, "report_schedule_changed")
+        return row
+
+    @app.post("/api/reports/report-schedules/{id}")
+    async def edit_report_schedule(id: str, body: ReportScheduleEdit, who=Depends(user)):
+        with store.transaction():
+            row = existing_report_schedule(id, body.revision, who)
+            for site_id in body.site_ids:
+                site_access(site_id, who)
+            if (set(body.site_ids) != set(row["site_ids"]) or body.interval != row["interval"]
+                    or body.timezone != row["timezone"] or body.summary != row["summary"]):
+                row.update(last_reviewed_period=None, last_reviewed_at=None)
+            row.update(body.model_dump(exclude={"revision"}), revision=uuid.uuid4().hex)
+            store.put("report_schedule", id, row)
+        return report_schedule_view(row)
+
+    @app.delete("/api/reports/report-schedules/{id}")
+    async def delete_report_schedule(id: str, body: ReportScheduleRevision, who=Depends(user)):
+        with store.transaction():
+            existing_report_schedule(id, body.revision, who)
+            store.db.execute("DELETE FROM entities WHERE kind=? AND id=?", ("report_schedule", id))
+        return {"ok": True}
+
+    @app.post("/api/reports/report-schedules/{id}/enabled")
+    async def toggle_report_schedule(id: str, body: ReportScheduleUpdate, who=Depends(user)):
+        with store.transaction():
+            row = existing_report_schedule(id, body.revision, who)
+            row.update(enabled=body.enabled, revision=uuid.uuid4().hex)
+            store.put("report_schedule", id, row)
+        return report_schedule_view(row)
+
+    @app.post("/api/reports/report-schedules/{id}/review")
+    async def mark_report_schedule_reviewed(id: str, body: ReportScheduleReview, who=Depends(user)):
+        with store.transaction():
+            row = existing_report_schedule(id, body.revision, who)
+            now = utcnow()
+            view = report_schedule_view(row, now=now)
+            if not view["due"] or body.period_start.isoformat() != view["period"]["start"]:
+                raise HTTPException(409, "report_schedule_changed")
+            row.update(last_reviewed_period=view["period"]["start"], last_reviewed_at=now.isoformat(),
+                       revision=uuid.uuid4().hex)
+            store.put("report_schedule", id, row)
+        return report_schedule_view(row, now=now)
 
     @app.get("/api/reports/telemetry")
     async def report(
@@ -1238,7 +1559,7 @@ def install_workspaces(app, controller, user, admin):
     # G10: Weather & Solar Irradiance API (Open-Meteo, free, no key)
     # ==================================================================
     @app.get("/api/weather/{site_id}")
-    async def site_weather(site_id: str, who=Depends(user)):
+    async def site_weather(site_id: str, request: Request, who=Depends(user)):
         """Fetch current weather and 48h GHI/DNI/DHI forecast for a site."""
         site_access(site_id, who)
         site = views.site(site_id)
@@ -1246,6 +1567,11 @@ def install_workspaces(app, controller, user, admin):
             raise HTTPException(404, "site_not_found")
         lat = site.get("latitude")
         lon = site.get("longitude")
+        vendor_location = False
+        if lat is None and lon is None:
+            report = controller.reported_station(site_id) or {}
+            lat, lon = report.get("latitude"), report.get("longitude")
+            vendor_location = lat is not None and lon is not None
         if lat is None or lon is None:
             return {
                 "status": "no_coordinates",
@@ -1257,6 +1583,16 @@ def install_workspaces(app, controller, user, admin):
             from .weather import fetch_weather
 
             result = await fetch_weather(float(lat), float(lon))
+            session = session_user(store, request.cookies.get("solar_session"))
+            if not session:
+                raise HTTPException(401, "authentication_required")
+            site_access(site_id, session[0])
+            if session[0] != who or views.site(site_id) != site:
+                raise SafetyError("weather_read_context_changed")
+            if vendor_location:
+                current_report = controller.reported_station(site_id) or {}
+                if (current_report.get("latitude"), current_report.get("longitude")) != (lat, lon):
+                    raise SafetyError("weather_read_context_changed")
             if result is None:
                 return {
                     "status": "offline",
@@ -1361,6 +1697,8 @@ def install_workspaces(app, controller, user, admin):
     @app.get("/api/notifications/config")
     async def notification_config(who=Depends(admin)):
         """Get current notification configuration."""
+        if "*" not in who.site_ids:
+            raise HTTPException(403, "global_admin_required")
         config = store.get("config", "notification") or {}
         return {
             "smtp_host": config.get("smtp_host", ""),
@@ -1373,50 +1711,43 @@ def install_workspaces(app, controller, user, admin):
             "enabled": config.get("enabled", False),
             "channels": {
                 "email": config.get("email_enabled", False),
-                "zalo_webhook": config.get("zalo_webhook", ""),
-                "telegram_bot_token": config.get("telegram_bot_token", ""),
+                "zalo_webhook_configured": bool(config.get("zalo_webhook_configured") or config.get("zalo_webhook")),
+                "telegram_bot_token_configured": bool(config.get("telegram_bot_token_configured") or config.get("telegram_bot_token")),
                 "telegram_chat_id": config.get("telegram_chat_id", ""),
             },
         }
 
     @app.post("/api/notifications/config")
-    async def update_notification_config(request: Request, who=Depends(admin)):
+    async def update_notification_config(body: NotificationConfigForm, who=Depends(admin)):
         """Update notification configuration (SMTP, recipients, channels)."""
-        body = await request.json()
-        allowed_keys = {
-            "smtp_host",
-            "smtp_port",
-            "smtp_user",
-            "smtp_password",
-            "smtp_tls",
-            "from_address",
-            "recipients_alarm",
-            "recipients_report",
-            "enabled",
-            "email_enabled",
-            "zalo_webhook",
-            "telegram_bot_token",
-            "telegram_chat_id",
-        }
-        config = store.get("config", "notification") or {}
-        for k, v in body.items():
-            if k in allowed_keys:
-                config[k] = v
-        config["id"] = "notification"
-        store.put("config", config)
-        store.audit(
-            "settings",
-            who.user.id,
-            "notification_config_updated",
-            {
-                "keys_changed": list(body.keys()),
-            },
-        )
+        if "*" not in who.site_ids:
+            raise HTTPException(403, "global_admin_required")
+        secret_keys = {"smtp_password", "zalo_webhook", "telegram_bot_token"}
+        changes = body.model_dump(exclude_unset=True, exclude=secret_keys)
+        with store.transaction():
+            config = store.get("config", "notification") or {}
+            credentials = {}
+            if store.db.execute("SELECT 1 FROM secrets WHERE id=?", ("notification",)).fetchone():
+                credentials = controller.vault.get("notification")
+            for key in secret_keys:
+                if key in config:
+                    credentials[key] = config.pop(key)
+                if key in body.model_fields_set:
+                    value = getattr(body, key)
+                    credentials[key] = value.get_secret_value() if value else ""
+                config[key + "_configured"] = bool(credentials.get(key))
+            controller.vault.put("notification", credentials)
+            config.update(changes)
+            store.put("config", "notification", config)
+            store.audit("settings", {"event": "notification_config_updated", "operator": who.id,
+                                     "keys_changed": sorted(body.model_fields_set)})
         return {"status": "saved"}
 
     @app.post("/api/notifications/test")
     async def test_notification(who=Depends(admin)):
         """Send a test notification to verify SMTP configuration."""
+        if "*" not in who.site_ids:
+            raise HTTPException(403, "global_admin_required")
         config = store.get("config", "notification") or {}
         if not config.get("smtp_host") or not config.get("from_address"):
             return {"status": "error", "message": "Chưa cấu hình SMTP host và địa chỉ gửi."}
@@ -1431,17 +1762,25 @@ def install_workspaces(app, controller, user, admin):
     # ==================================================================
     # L8: Sync failure → auto incident escalation
     # ==================================================================
+    @app.get("/api/accounts/connection-states")
+    async def account_connection_states(who=Depends(admin)):
+        # Same organization-admin boundary as /accounts/overview. Scoped users
+        # receive only their plant connections through existing scoped views.
+        return {"connections": [
+            {**views.connection(row["id"]), "coverage": controller.collection_coverage(row["id"])}
+            for row in store.list("integration")
+        ]}
+
     @app.get("/api/sync/health")
     async def sync_health(who=Depends(user)):
         ids = {d.integration_id for d in controller.devices() if who.can_access(d.site_id)}
-        rows = [
-            {"integration_id": id, **(store.get("integration_state", id) or {"status": "UNKNOWN"})}
-            for id in ids
-        ]
+        ids.update(s["integration_id"] for s in store.list("site") if who.can_access(s["id"])
+                   and s.get("source") == "VENDOR_CLOUD" and s.get("integration_id"))
+        rows = [views.connection(id) for id in sorted(ids) if store.get("integration", id)]
         return {
             "total_connections": len(rows),
             "connections": rows,
-            "issues": [r for r in rows if r.get("status") != "OK"],
+            "issues": [r for r in rows if r["state"] not in {"CONNECTED", "PILOT_CAPACITY_EXCEEDED"}],
             "auto_incidents_created": [],
             "mode": "READ_ONLY",
         }
@@ -1450,42 +1789,61 @@ def install_workspaces(app, controller, user, admin):
     # D1: Consolidated Firmware API (shared by Device + Maintenance tabs)
     # ==================================================================
     @app.get("/api/fleet/firmware-matrix")
-    async def firmware_matrix(who=Depends(user)):
-        """Unified firmware matrix — single source of truth for Device and Maintenance workspaces."""
-        sites = {s["id"]: s for s in store.list("site") if who.can_access(s["id"])}
-        all_devices = [d for d in store.list("device") if d.get("site_id") in sites]
+    async def firmware_matrix(site_id: str | None = None, who=Depends(user)):
+        """Project recorded identity, retained observations and sourced documentation."""
+        from .catalog import data
+        from .domain import Device
+
+        if site_id:
+            site_access(site_id, who)
+        sites = {s["id"]: s for s in store.list("site")
+                 if who.can_access(s["id"]) and (not site_id or s["id"] == site_id)}
+        devices = [Device.model_validate(row) for row in store.list("device") if row.get("site_id") in sites]
+        source_urls = {row["id"]: row.get("url") for row in data("source-registry.json")}
 
         matrix = []
-        for d in all_devices:
-            fw = d.get("identity", {}).get("firmware")
-            identity = d.get("identity", {})
+        vendors_summary = {}
+        for device in devices:
+            identity = device.identity
+            info = controller.reported_information(device)
+            observed = info or {}
+            reported_model = observed.get("reported_model")
+            model = identity.model or reported_model
+            model_source = None
+            if identity.model:
+                model_source = "DEVICE_IDENTITY"
+            elif reported_model:
+                model_source = "VENDOR_REPORTED"
+
+            documents = views.device_documentation(device, observed, source_urls=source_urls)
+
             matrix.append(
                 {
-                    "device_id": d.get("id", ""),
-                    "site_id": d.get("site_id", ""),
-                    "site_name": sites.get(d.get("site_id", ""), {}).get("name", ""),
-                    "device_name": d.get("name", ""),
-                    "vendor": identity.get("vendor") or d.get("vendor", ""),
-                    "model": identity.get("model") or d.get("model", ""),
-                    "serial": identity.get("serial") or d.get("serial", ""),
-                    "device_type": d.get("type", ""),
-                    "current_firmware": fw,
-                    "latest_firmware": "—",  # Would come from vendor API
+                    "device_id": device.id,
+                    "site_id": device.site_id,
+                    "site_name": sites[device.site_id].get("name", ""),
+                    "device_name": device.name or observed.get("reported_name") or device.vendor_id,
+                    "vendor": identity.vendor,
+                    "model": model,
+                    "model_source": model_source,
+                    "serial": device.vendor_id,
+                    "device_type": device.type,
+                    "current_firmware": identity.firmware,
+                    "reported_information": info,
+                    "documents": documents,
+                    "latest_firmware": None,
                     "update_available": None,
-                    "last_check": d.get("firmware_checked_at"),
-                    "ota_supported": False,  # LOCKED_PENDING_HARDWARE_ACCEPTANCE
+                    "last_check": observed["received_at"] if observed.get("firmware_read") else None,
+                    "ota_supported": False,
                 }
             )
 
-        vendors_summary = {}
-        for m in matrix:
-            v = m["vendor"]
-            if v not in vendors_summary:
-                vendors_summary[v] = {"total": 0, "versions": set()}
-            vendors_summary[v]["total"] += 1
-            vendors_summary[v]["versions"].add(m["current_firmware"])
-        for v in vendors_summary:
-            vendors_summary[v]["versions"] = sorted(vendors_summary[v]["versions"])
+            summary = vendors_summary.setdefault(identity.vendor, {"total": 0, "versions": set()})
+            summary["total"] += 1
+            if identity.firmware is not None:
+                summary["versions"].add(identity.firmware)
+        for summary in vendors_summary.values():
+            summary["versions"] = sorted(summary["versions"])
 
         return {
             "devices": matrix,

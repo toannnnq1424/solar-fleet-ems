@@ -12,6 +12,8 @@ Validates:
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from solar_fleet.goodwe_local_client import (
@@ -25,11 +27,113 @@ from solar_fleet.goodwe_local_client import (
     compile_goodwe_eco_mode_v1_window,
     compile_goodwe_export_limit,
     compile_goodwe_operation_mode,
+    create_goodwe_local_adapter,
     decode_et_telemetry_registers,
     normalize_goodwe_et_to_ems,
     validate_aa55_frame,
     validate_modbus_rtu_response,
 )
+
+
+@pytest.fixture
+def goodwe_reader_factory(monkeypatch):
+    """Record reader construction while blocking stream and datagram I/O."""
+    import socket
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    from solar_fleet.adapters import goodwe_local
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("GoodWe routing tests must not open a connection or send a datagram")
+
+    monkeypatch.setattr(socket.socket, "connect", forbidden)
+    monkeypatch.setattr(socket.socket, "connect_ex", forbidden)
+    monkeypatch.setattr(socket.socket, "sendto", forbidden)
+    monkeypatch.setattr(socket, "create_connection", forbidden)
+    factory = Mock(side_effect=lambda **kwargs: SimpleNamespace(**kwargs, transport="goodwe_udp"))
+    monkeypatch.setattr(goodwe_local, "GoodWeLocalAdapter", factory)
+    return factory
+
+
+@pytest.mark.parametrize("transport,port,expected_port", [
+    ("goodwe_udp", None, 8899),
+    ("goodwe_udp", 8899, 8899),
+    ("modbus_tcp", None, 502),
+    ("modbus_tcp", 502, 502),
+    ("modbus_tcp", 1502, 1502),
+])
+def test_goodwe_reader_factory_preserves_transport_and_explicit_port(
+    goodwe_reader_factory, transport, port, expected_port,
+):
+    options = {} if port is None else {"port": port}
+    reader = create_goodwe_local_adapter(
+        "192.0.2.42", transport=transport, timeout=0.75, retries=0,
+        family="ET", comm_addr=0xF7, device_sn="fixture-binding", **options,
+    )
+    goodwe_reader_factory.assert_called_once_with(
+        address="192.0.2.42", port=expected_port, timeout=0.75, retries=0,
+        family="ET", comm_addr=0xF7, device_sn="fixture-binding",
+    )
+    assert reader.address == "192.0.2.42"
+    assert reader.port == expected_port
+    assert reader.transport == transport
+
+
+@pytest.mark.parametrize("transport,port", [
+    ("goodwe_udp", 502), ("goodwe_udp", 8900),
+    ("modbus_tcp", 8899),
+])
+def test_goodwe_reader_factory_rejects_port_that_changes_wire_transport(
+    goodwe_reader_factory, transport, port,
+):
+    with pytest.raises(ValueError, match="^GOODWE_LOCAL_TRANSPORT_PORT_MISMATCH$"):
+        create_goodwe_local_adapter("192.0.2.42", transport=transport, port=port)
+    goodwe_reader_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("port", [True, False, 0, -1, 65536, 502.0, "8899"])
+def test_goodwe_reader_factory_rejects_invalid_explicit_ports(goodwe_reader_factory, port):
+    with pytest.raises(ValueError, match="^GOODWE_LOCAL_PORT_INVALID$"):
+        create_goodwe_local_adapter("192.0.2.42", transport="goodwe_udp", port=port)
+    goodwe_reader_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("transport", ["goodwe_tcp", "udp", "tcp", "", None, True])
+def test_goodwe_reader_factory_does_not_guess_transport(goodwe_reader_factory, transport):
+    with pytest.raises(ValueError, match="^GOODWE_LOCAL_TRANSPORT_INVALID$"):
+        create_goodwe_local_adapter("192.0.2.42", transport=transport)
+    goodwe_reader_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("field,value,error", [
+    ("timeout", 0, "TIMEOUT"), ("timeout", -1, "TIMEOUT"),
+    ("timeout", float("nan"), "TIMEOUT"), ("timeout", float("inf"), "TIMEOUT"),
+    ("timeout", True, "TIMEOUT"), ("timeout", "2", "TIMEOUT"),
+    ("retries", -1, "RETRIES"), ("retries", True, "RETRIES"),
+    ("retries", 1.5, "RETRIES"),
+])
+def test_goodwe_reader_factory_validates_connection_options(goodwe_reader_factory, field, value, error):
+    with pytest.raises(ValueError, match=f"^GOODWE_LOCAL_{error}_INVALID$"):
+        create_goodwe_local_adapter("192.0.2.42", transport="goodwe_udp", **{field: value})
+    goodwe_reader_factory.assert_not_called()
+
+
+def test_goodwe_reader_factory_does_not_substitute_generic_unit_default(goodwe_reader_factory):
+    create_goodwe_local_adapter("192.0.2.42", transport="goodwe_udp")
+    goodwe_reader_factory.assert_called_once_with(
+        address="192.0.2.42", port=8899, timeout=2.0, retries=3,
+        family=None, comm_addr=0, device_sn=None,
+    )
+
+
+@pytest.mark.parametrize("failure", [TimeoutError, asyncio.CancelledError])
+def test_goodwe_reader_factory_does_not_fallback_after_failure(goodwe_reader_factory, failure):
+    goodwe_reader_factory.side_effect = failure()
+    with pytest.raises(failure):
+        create_goodwe_local_adapter("192.0.2.42", transport="goodwe_udp")
+    assert goodwe_reader_factory.call_count == 1
+    assert goodwe_reader_factory.call_args.kwargs["port"] == 8899
 
 
 def test_modbus_crc16_and_frame_codec():
@@ -137,53 +241,27 @@ def test_decode_et_telemetry_and_normalization():
     assert ems["battery"]["soc_percent"] == 85
 
 
-def test_goodwe_parameter_compilers():
-    """Verify holding register compilers for Operation Mode, Export Limit, and Eco Mode."""
-    # 1. Operation Mode
-    cmd_mode = compile_goodwe_operation_mode("backup")
-    assert cmd_mode["status"] == "LOCKED_PENDING_HARDWARE_ACCEPTANCE"
-    assert cmd_mode["register"] == 47000
-    assert cmd_mode["value"] == 2
-    assert "frame_hex" in cmd_mode
+@pytest.mark.parametrize("compiler,args", [
+    (compile_goodwe_operation_mode, ("backup",)),
+    (compile_goodwe_operation_mode, ("off_grid",)),
+    (compile_goodwe_export_limit, (True, 6000)),
+    (compile_goodwe_export_limit, (True, 100000)),  # formerly truncated to uint16
+    (compile_goodwe_battery_cutoff_soc, (18,)),  # protection is not threshold
+    (compile_goodwe_eco_mode_v1_window, (1, "02:30", "06:45", 80)),
+])
+def test_unverified_goodwe_compilers_do_not_emit_write_packets(compiler, args):
+    with pytest.raises(ValueError, match="GOODWE_LOCAL_CONTROL_CONTRACT_UNAVAILABLE"):
+        compiler(*args)
 
+
+@pytest.mark.parametrize("address,cmd,offset,value", [
+    (247, 6, 47510, 100000), (247, 6, 47510, -1), (True, 6, 47510, 10),
+    (0, 6, 47510, 10), (247, 16, 47510, 10), (247, 3, 35100, 0),
+    (247, 3, 35100, 126), (247, 6, 65536, 1), (247, 6, 1, 1.5),
+])
+def test_modbus_codec_does_not_silently_truncate(address, cmd, offset, value):
     with pytest.raises(ValueError):
-        compile_goodwe_operation_mode("unsupported_mode")
-
-    # 2. Export Limit
-    cmd_exp = compile_goodwe_export_limit(enabled=True, limit_watts=6000)
-    assert cmd_exp["status"] == "LOCKED_PENDING_HARDWARE_ACCEPTANCE"
-    assert cmd_exp["registers"][47509] == 1
-    assert cmd_exp["registers"][47510] == 6000
-    assert len(cmd_exp["frames_hex"]) == 2
-
-    with pytest.raises(ValueError):
-        compile_goodwe_export_limit(enabled=True, limit_watts=200000)
-
-    # 3. Battery Cutoff SOC
-    cmd_soc = compile_goodwe_battery_cutoff_soc(18)
-    assert cmd_soc["register"] == 47500
-    assert cmd_soc["value"] == 18
-
-    with pytest.raises(ValueError):
-        compile_goodwe_battery_cutoff_soc(5)
-
-    # 4. Eco Mode V1 Window
-    cmd_eco = compile_goodwe_eco_mode_v1_window(
-        group_idx=1,
-        start_time="02:30",
-        stop_time="06:45",
-        power_pct=80,
-        enable=True,
-    )
-    assert cmd_eco["status"] == "LOCKED_PENDING_HARDWARE_ACCEPTANCE"
-    assert cmd_eco["group"] == 1
-    assert cmd_eco["registers"][47515] == (2 << 8) | 30
-    assert cmd_eco["registers"][47516] == (6 << 8) | 45
-    assert cmd_eco["registers"][47517] == 80
-    assert cmd_eco["registers"][47518] == (1 << 8)
-
-    with pytest.raises(ValueError):
-        compile_goodwe_eco_mode_v1_window(5, "00:00", "01:00", 50)
+        build_modbus_rtu_request(address, cmd, offset, value)
 
 
 def test_goodwe_local_client_simulation_and_safety():
@@ -201,62 +279,41 @@ def test_goodwe_local_client_simulation_and_safety():
     res_locked = client.execute_command_safely("operation_mode", {"mode": "eco"}, unlocked=False)
     assert res_locked["status"] == "LOCKED_PENDING_HARDWARE_ACCEPTANCE"
 
-    # Safety gate: authorized
-    res_unlocked = client.execute_command_safely("operation_mode", {"mode": "eco"}, unlocked=True)
-    assert res_unlocked["status"] == "LOCKED_PENDING_HARDWARE_ACCEPTANCE"
-    assert res_unlocked["value"] == 3
+    # A caller-supplied boolean cannot restore withdrawn protocol semantics.
+    with pytest.raises(ValueError, match="GOODWE_LOCAL_CONTROL_CONTRACT_UNAVAILABLE"):
+        client.execute_command_safely("operation_mode", {"mode": "eco"}, unlocked=True)
+
+
+def test_brand_translator_api_cannot_return_incorrect_goodwe_packets(local):
+    from test_workspaces import login
+
+    client, controller = local
+    response = client.post('/api/vendor-translator/translate-command', headers=login(local, 'operator'),
+                           json={'vendor': 'goodwe', 'work_mode': 'backup_ups', 'export_limit_w': 5000})
+    assert response.status_code == 400
+    assert response.json() == {'detail': 'GOODWE_LOCAL_CONTROL_CONTRACT_UNAVAILABLE'}
+    assert not controller.store.commands()
 
 
 def test_api_goodwe_local_telemetry(local):
-    """Verify POST /api/goodwe-local/telemetry."""
+    """Unwired production routes must not expose simulator outcomes."""
     from test_workspaces import login
 
-    client, _ = local
+    client, controller = local
     headers = login(local, "operator")
-
-    resp = client.post(
-        "/api/goodwe-local/telemetry",
-        json={"host": "192.168.1.180", "model_family": "ET"},
-        headers=headers,
-    )
-    assert resp.status_code == 200
-    data = resp.json()
-    assert data["source"] == "goodwe-master (MIT clean-room independent)"
-    assert data["telemetry"]["vendor"] == "GoodWe"
-    assert data["telemetry"]["battery"]["soc_percent"] == 88
+    response = client.post("/api/goodwe-local/telemetry", headers=headers, json={})
+    assert response.status_code == 503
+    assert "LIVE_TRANSPORT_UNAVAILABLE" in response.json()["detail"]
+    assert not controller.store.commands()
 
 
 def test_api_goodwe_local_command(local):
-    """Verify POST /api/goodwe-local/command with safety gate."""
+    """Unwired production routes must not expose simulator outcomes."""
     from test_workspaces import login
 
-    client, _ = local
+    client, controller = local
     headers = login(local, "operator")
-
-    # 1. Locked command
-    resp_locked = client.post(
-        "/api/goodwe-local/command",
-        json={
-            "command_type": "export_limit",
-            "params": {"enabled": True, "limit_watts": 4500},
-            "unlocked": False,
-        },
-        headers=headers,
-    )
-    assert resp_locked.status_code == 200
-    res_data = resp_locked.json()["result"]
-    assert res_data["status"] == "LOCKED_PENDING_HARDWARE_ACCEPTANCE"
-
-    # 2. Unlocked command compiles correctly
-    resp_unlocked = client.post(
-        "/api/goodwe-local/command",
-        json={
-            "command_type": "export_limit",
-            "params": {"enabled": True, "limit_watts": 4500},
-            "unlocked": True,
-        },
-        headers=headers,
-    )
-    assert resp_unlocked.status_code == 200
-    res_unlocked_data = resp_unlocked.json()["result"]
-    assert res_unlocked_data["registers"]["47510"] == 4500
+    response = client.post("/api/goodwe-local/command", headers=headers, json={"command_type": "workmode", "parameter_name": "workmode", "value": 0, "unlocked": True})
+    assert response.status_code == 409
+    assert "UNCOMMISSIONED_CONTROL" in response.json()["detail"]
+    assert not controller.store.commands()

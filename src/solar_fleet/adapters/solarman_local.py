@@ -1,0 +1,130 @@
+"""SOLARMAN V5 logger poller.
+
+Wraps the SolarmanV5Frame transport from solarman_v5.py (already in the codebase)
+to provide a read_telemetry() interface compatible with LocalAgentDaemon.
+
+The SOLARMAN V5 logger is a transport; it does NOT determine OEM identity.
+The inverter's register profile is still selected by (vendor, model_series),
+same as ModbusTcpPoller. The logger just wraps the Modbus RTU request in
+a V5 TCP framing layer.
+
+Source for framing: pysolarmanv5 (MIT, confirmed), solarman_v5.py in core.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+
+from ..domain import VendorError
+from .interfaces import TelemetrySnapshot
+from .modbus_local import _plan_read_blocks, read_tcp_frame
+from .modbus_profiles import decode_registers, get_exact_profile, get_function_code, get_register_map
+from .solarman_v5 import SolarmanV5Frame
+
+logger = logging.getLogger(__name__)
+
+SOLARMAN_V5_PORT = 8899    # Default SOLARMAN V5 logger TCP port
+
+
+class SolarmanV5Poller:
+    """Polls inverters behind a SOLARMAN V5 logger via TCP.
+
+    The logger translates V5 TCP frames into Modbus RTU on the RS-485 bus.
+    Register profiles are selected by (vendor, model_series) exactly as in
+    ModbusTcpPoller — the transport layer is the only difference.
+
+    Args:
+        device_id: Fleet EMS device identifier
+        address: IP address of SOLARMAN logger
+        port: TCP port (default 8899)
+        unit_id: Modbus slave ID of the inverter on the RS-485 bus
+        logger_serial: SOLARMAN logger serial number (uint32)
+        vendor: Vendor name for profile selection
+        model_series: Model series for profile selection
+        timeout: Socket timeout per request
+        request_delay: Pause between block reads
+    """
+
+    transport = "solarman_v5"
+
+    def __init__(
+        self,
+        device_id: str,
+        address: str,
+        port: int = SOLARMAN_V5_PORT,
+        unit_id: int = 1,
+        logger_serial: int = 0,
+        vendor: str = "deye",
+        model_series: str = "",
+        timeout: float = 5.0,
+        request_delay: float = 0.1,
+        exact_profile: bool = True,
+    ):
+        self.device_id = device_id
+        self.address = address
+        self.port = port
+        self.unit_id = unit_id
+        self.logger_serial = logger_serial
+        self.vendor = vendor
+        self.model_series = model_series
+        self.timeout = timeout
+        self.request_delay = request_delay
+        self.exact_profile = exact_profile
+
+    async def _read_register_block(self, register_address: int, count: int, function_code: int):
+        """Read one Modbus block through the logger and honor poller cancellation."""
+        try:
+            frame = SolarmanV5Frame.encode_read_registers(
+                logger_serial=self.logger_serial, slave_id=self.unit_id,
+                start_register=register_address, quantity=count, function_code=function_code,
+            )
+        except VendorError:
+            return None
+        data = await read_tcp_frame(self.address, self.port, frame, self.timeout, 3,
+                                    lambda header: int.from_bytes(header[1:3], "little") + 10, 512)
+        return self._parse_v5_response(data, count, function_code) if data else None
+
+    def _parse_v5_response(self, data, expected_count, function_code):
+        try:
+            result = SolarmanV5Frame.decode_response(
+                data, expected_logger_serial=self.logger_serial, expected_slave_id=self.unit_id,
+                expected_sequence=1, expected_quantity=expected_count, expected_function_code=function_code,
+            )
+        except VendorError:
+            return None
+        return result["registers"]
+
+    async def read_telemetry(self) -> TelemetrySnapshot:
+        """Read all configured register blocks and return normalised snapshot."""
+        if self.exact_profile:
+            register_map, decoder = get_exact_profile(self.vendor, self.model_series)
+        else:
+            register_map = get_register_map(self.vendor, self.model_series, exact=False)
+            decoder = None
+        raw: dict[str, int] = {}
+
+        default_code = get_function_code(self.vendor, self.model_series)
+        for function_code, block_start, block_count in _plan_read_blocks(register_map, default_code):
+            await asyncio.sleep(self.request_delay)
+            values = await self._read_register_block(block_start, block_count, function_code)
+            if values:
+                for i, val in enumerate(values):
+                    raw[str(block_start + i)] = val
+
+        if self.exact_profile and decoder is not None:
+            points = decoder(raw, self.model_series)
+        else:
+            points = decode_registers(raw, self.vendor, self.model_series, exact=self.exact_profile)
+        online = bool(raw)
+        return TelemetrySnapshot(
+            device_sn=self.device_id,
+            points=points,
+            freshness_state="LOCAL_REALTIME",
+            raw={"logger_serial": self.logger_serial, "register_count": len(raw)},
+            online=online,
+        )
+
+    async def close(self) -> None:
+        """No persistent connection; nothing to close."""
+        pass

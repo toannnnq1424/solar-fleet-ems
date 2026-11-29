@@ -1,13 +1,15 @@
-import csv
-import io
 import json
+import re
 import uuid
 from collections import Counter
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
+from typing import Annotated, Literal
 
 from fastapi import Depends, HTTPException, Query
 from fastapi.responses import PlainTextResponse
+from pydantic import StringConstraints
 
+from .device_information import reported_name_text
 from .domain import Role, SafetyError, utcnow
 from .incident_models import (
     RANK,
@@ -23,6 +25,27 @@ from .incident_models import (
     TriageForm,
 )
 from .incidents import DEFAULT_SLA, sla_status, timestamp
+from .security import authorize_site_write, redact
+from .vendor_alarm_history import PLANT_BATCH_SIZE, plant_alarm_scope
+from .workspaces import csv_text
+
+EquipmentState = Literal["ACTIVE", "RECOVERED", "UNKNOWN"]
+AlarmDeviceId = Annotated[str, StringConstraints(min_length=1, max_length=200)]
+
+
+def alarm_equipment_state(row):
+    # Workflow acknowledgement/closure is never a device recovery observation.
+    value = row.get("equipment_state")
+    return value if value in {"ACTIVE", "RECOVERED"} else "UNKNOWN"
+
+
+def occurred_at(row):
+    # Assignment, triage and notes update updated_at, not the alarm occurrence.
+    try:
+        value = timestamp(row.get("first_observed_at") or row["created_at"])
+        return value.astimezone(UTC) if isinstance(value, datetime) and value.tzinfo is not None else None
+    except (KeyError, TypeError, ValueError):
+        return None
 
 
 def install_incidents(app, controller, user):
@@ -53,24 +76,131 @@ def install_incidents(app, controller, user):
             if who.can_access(r["site_id"]) and (not site_id or r["site_id"] == site_id)
         ]
 
-    def present(row, now):
+    def vendor_for(row):
         vendor = row.get("vendor")
+        if not vendor and row.get("device_id"):
+            d_row = store.get("device", row["device_id"])
+            if d_row and d_row.get("site_id") == row.get("site_id"):
+                vendor = d_row.get("identity", {}).get("vendor") or d_row.get("vendor")
         if not vendor and row.get("site_id"):
             s_row = store.get("site", row["site_id"])
             if s_row and s_row.get("vendor"):
                 vendor = s_row["vendor"]
-        if not vendor and row.get("device_id"):
-            d_row = store.get("device", row["device_id"])
-            if d_row and d_row.get("vendor"):
-                vendor = d_row["vendor"]
-        devices = row.get("affected_devices") or ([row["device_id"]] if row.get("device_id") else [])
-        return {
-            **row,
-            "vendor": vendor or "Deye",
-            "affected_devices": devices,
-            "affected_count": max(1, len(devices)) if devices else 1,
-            "sla_status": sla_status(row, now),
-        }
+        return vendor or ""
+
+    def device_for(row):
+        device = store.get("device", row.get("device_id", ""))
+        return device if device and device.get("site_id") == row["site_id"] else None
+
+    def search_text(row, aliases):
+        device = device_for(row) or {}
+        key = device.get("id")
+        if key and key not in aliases:
+            # Reuse the fleet's context-qualified read; never fetch the vendor
+            # or trust an alias copied into a stale raw inventory row.
+            try:
+                aliases[key] = controller.reported_information(controller.device(key)) or {}
+            except (SafetyError, TypeError, ValueError):
+                aliases[key] = {}
+        info = aliases.get(key, {})
+        name = info.get("reported_name")
+        trusted_alias = (name if info.get("source") == "VENDOR_REPORTED"
+                         and info.get("information_read") is True
+                         and info.get("control_eligible") is False
+                         and reported_name_text(name) else "")
+        return " ".join(str(value or "") for value in (
+            *(row.get(key) for key in ("title", "description", "alarm_code", "root_cause")),
+            device.get("id"), device.get("name"), device.get("vendor_id"), trusted_alias,
+        )).casefold()
+
+    def present(row, now):
+        device = device_for(row)
+        devices = []
+        for key in row.get("affected_devices") or ([row["device_id"]] if device else []):
+            target = store.get("device", key)
+            if target and target.get("site_id") == row["site_id"] and key not in devices:
+                devices.append(key)
+        title = str(row.get("title") or "").strip()
+        identities = {str(row.get(key) or "").casefold()
+                      for key in ("id", "alarm_code", "device_id", "fingerprint", "namespace")}
+        identities.update(str((device or {}).get(key) or "").casefold()
+                          for key in ("id", "vendor_id", "serial", "serial_number"))
+        code_only = bool(re.fullmatch(r"[\w.:-]+", title)) and (
+            any(c.isdigit() for c in title) or "_" in title
+        )
+        human_title = title if title and title.casefold() not in identities and not code_only else None
+        occurrence = occurred_at(row)
+        sources = []
+        for key in row.get('alarm_sources', []):
+            source = store.get('alarm_source', key)
+            if (source and source.get('site_id') == row['site_id']
+                    and source.get('device_id') == row.get('device_id')
+                    and source.get('incident_id') == row['id'] and key not in sources):
+                sources.append(key)
+        return redact(
+            {
+                **row,
+                "device_id": device["id"] if device else None,
+                "display_title": human_title or "Báo động thiết bị",
+                "display_title_en": human_title or "Equipment alert",
+                "equipment_state": alarm_equipment_state(row),
+                "occurred_at": occurrence.isoformat() if occurrence else None,
+                "vendor": vendor_for(row),
+                "affected_devices": devices,
+                "affected_count": len(devices),
+                "alarm_sources": sources,
+                "sla_status": sla_status(row, now),
+            }
+        )
+
+    def filtered(
+        who,
+        now,
+        site_id="",
+        q="",
+        severity=None,
+        status=None,
+        vendor="",
+        assigned_to="",
+        unassigned=False,
+        only_breached=False,
+        source="",
+        equipment=None,
+        observed_from=None,
+        observed_to=None,
+    ):
+        if observed_from and observed_to and observed_from > observed_to:
+            raise HTTPException(422, "invalid_alarm_date_range")
+        rows = visible(who, site_id)
+        if q:
+            needle = q.casefold()
+            aliases = {}
+            rows = [r for r in rows if needle in search_text(r, aliases)]
+        rows = [
+            r
+            for r in rows
+            if (not severity or r["severity"] == severity)
+            and (not status or r["status"] == status)
+            and (not vendor or vendor_for(r).casefold() == vendor.casefold())
+            and (not assigned_to or r.get("assigned_to") == assigned_to)
+            and (not unassigned or not r.get("assigned_to"))
+            and (not source or r.get("source") == source)
+            and (not equipment or alarm_equipment_state(r) == equipment)
+            and (not observed_from or occurred_at(r) is not None
+                 and occurred_at(r).date() >= observed_from)
+            and (not observed_to or occurred_at(r) is not None
+                 and occurred_at(r).date() <= observed_to)
+            and (not only_breached or sla_status(r, now)["state"] == "BREACHED")
+        ]
+        rows.sort(
+            key=lambda r: (
+                r["status"] in {"resolved", "closed"},
+                RANK[r["severity"]],
+                -timestamp(r["created_at"]).timestamp(),
+                r["id"],
+            )
+        )
+        return rows
 
     @app.get("/api/incidents")
     async def listing(
@@ -83,45 +213,17 @@ def install_incidents(app, controller, user):
         unassigned: bool = False,
         only_breached: bool = False,
         source: str = "",
+        equipment_state: EquipmentState | None = None,
+        observed_from: date | None = None,
+        observed_to: date | None = None,
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=30, ge=1, le=100),
         who=Depends(user),
     ):
         now = utcnow()
-        rows = visible(who, site_id)
-        if q:
-            needle = q.casefold()
-            rows = [
-                r
-                for r in rows
-                if needle
-                in " ".join(
-                    str(r.get(k, ""))
-                    for k in ("title", "description", "alarm_code", "device_id", "root_cause")
-                ).casefold()
-            ]
-        rows = [
-            r
-            for r in rows
-            if (not severity or r["severity"] == severity)
-            and (not status or r["status"] == status)
-            and (
-                not vendor
-                or (r.get("vendor") or (store.get("site", r["site_id"]) or {}).get("vendor", "Deye")).lower()
-                == vendor.lower()
-            )
-            and (not assigned_to or r.get("assigned_to") == assigned_to)
-            and (not unassigned or not r.get("assigned_to"))
-            and (not source or r.get("source") == source)
-            and (not only_breached or sla_status(r, now)["state"] == "BREACHED")
-        ]
-        rows.sort(
-            key=lambda r: (
-                r["status"] in {"resolved", "closed"},
-                RANK[r["severity"]],
-                -timestamp(r["created_at"]).timestamp(),
-                r["id"],
-            )
+        rows = filtered(
+            who, now, site_id, q, severity, status, vendor, assigned_to, unassigned, only_breached, source,
+            equipment_state, observed_from, observed_to,
         )
         return {
             "items": [present(r, now) for r in rows[offset : offset + limit]],
@@ -131,10 +233,29 @@ def install_incidents(app, controller, user):
             "as_of": now.isoformat(),
         }
 
+    @app.get("/api/incidents/vendor-alarm-scope")
+    async def vendor_alarm_scope(
+        site_id: Annotated[str, Query(min_length=1, max_length=200)],
+        device_id: Annotated[list[AlarmDeviceId], Query(min_length=1, max_length=PLANT_BATCH_SIZE)],
+        who=Depends(user),
+    ):
+        site(site_id, who)
+        if len(set(device_id)) != len(device_id):
+            raise HTTPException(422, "request_validation_failed")
+        return plant_alarm_scope(store, site_id, device_id)
+
     @app.get("/api/incidents/summary")
-    async def summary(site_id: str = "", days: int = Query(default=7, ge=1, le=366), who=Depends(user)):
+    async def summary(
+        site_id: str = "", days: int = Query(default=7, ge=1, le=366),
+        q: str = Query(default="", max_length=200), severity: Severity | None = None,
+        status: Status | None = None, vendor: str = "", assigned_to: str = "",
+        unassigned: bool = False, only_breached: bool = False, source: str = "",
+        equipment_state: EquipmentState | None = None,
+        observed_from: date | None = None, observed_to: date | None = None, who=Depends(user),
+    ):
         now = utcnow()
-        rows = visible(who, site_id)
+        rows = filtered(who, now, site_id, q, severity, status, vendor, assigned_to,
+                        unassigned, only_breached, source, equipment_state, observed_from, observed_to)
         open_rows = [r for r in rows if r["status"] not in {"resolved", "closed"}]
         recent = [r for r in rows if timestamp(r["created_at"]) >= now - timedelta(days=days)]
         measured = [(r, sla_status(r, now)) for r in recent if r.get("sla")]
@@ -156,7 +277,7 @@ def install_incidents(app, controller, user):
         total_rc = max(1, len(recent))
         root_causes = [
             {
-                "name": "Mất kết nối Internet",
+                "name": "Kết nối",
                 "category": "connectivity",
                 "count": conn_cnt,
                 "pct": round(conn_cnt / total_rc * 100, 1),
@@ -170,7 +291,7 @@ def install_incidents(app, controller, user):
                 "color": "#3b82f6",
             },
             {
-                "name": "Điện áp/ Tần số lưới",
+                "name": "Lưới điện / Đo lường",
                 "category": "grid",
                 "count": grid_cnt,
                 "pct": round(grid_cnt / total_rc * 100, 1),
@@ -193,6 +314,8 @@ def install_incidents(app, controller, user):
         ]
 
         return {
+            "total": len(rows),
+            "by_equipment_state": dict(Counter(alarm_equipment_state(r) for r in rows)),
             "open": len(open_rows),
             "critical": sum(r["severity"] == "critical" for r in open_rows),
             "in_progress": sum(r["status"] == "in_progress" for r in rows),
@@ -235,15 +358,23 @@ def install_incidents(app, controller, user):
         return {
             "incident": present(row, utcnow()),
             "assignees": people,
-            "sources": [s for s in sources if s and s["site_id"] == row["site_id"]],
-            "work_orders": [
-                r
-                for r in store.list("work_order")
-                if r.get("incident_id") == id and r["site_id"] == row["site_id"]
-            ],
-            "playbooks": [
-                r for r in store.list("incident_playbook") if r["site_id"] == row["site_id"] and r["enabled"]
-            ],
+            "sources": redact([s for s in sources if s and s["site_id"] == row["site_id"]
+                               and s.get("device_id") == row.get("device_id")
+                               and s.get("incident_id") == row["id"]]),
+            "work_orders": redact(
+                [
+                    r
+                    for r in store.list("work_order")
+                    if r.get("incident_id") == id and r["site_id"] == row["site_id"]
+                ]
+            ),
+            "playbooks": redact(
+                [
+                    r
+                    for r in store.list("incident_playbook")
+                    if r["site_id"] == row["site_id"] and r["enabled"]
+                ]
+            ),
         }
 
     @app.get("/api/incidents/{id}/history")
@@ -253,35 +384,36 @@ def install_incidents(app, controller, user):
         limit: int = Query(default=100, ge=1, le=200),
         who=Depends(user),
     ):
-        return service.history(service.get(id, who), after=after, limit=limit)
+        return redact(service.history(service.get(id, who), after=after, limit=limit))
 
     @app.post("/api/incidents/{id}/transition")
     async def change(id: str, body: IncidentChange, who=Depends(operator)):
-        return service.change(id, body, who)
+        return redact(service.change(id, body, who))
 
     @app.post("/api/incidents/{id}/notes")
     async def note(id: str, body: IncidentNote, who=Depends(operator)):
-        return service.note(id, body, who)
+        return redact(service.note(id, body, who))
 
     @app.post("/api/incidents/{id}/triage")
     async def triage(id: str, body: TriageForm, who=Depends(operator)):
-        return service.triage(id, body, who)
+        return redact(service.triage(id, body, who))
 
     @app.post("/api/incidents/{id}/playbook")
     async def attach(id: str, body: PlaybookAttach, who=Depends(operator)):
-        return service.attach_playbook(id, body, who)
+        return redact(service.attach_playbook(id, body, who))
 
     @app.post("/api/incidents/{id}/check")
     async def check(id: str, body: PlaybookCheck, who=Depends(operator)):
-        return service.check_step(id, body, who)
+        return redact(service.check_step(id, body, who))
 
     @app.post("/api/incidents/{id}/work-order", status_code=201)
     async def work_order(id: str, body: IncidentWorkOrder, who=Depends(operator)):
-        return service.work_order(id, body, who)
+        return redact(service.work_order(id, body, who))
 
     @app.post("/api/incidents/{id}/acknowledge")
     async def acknowledge_incident(id: str, who=Depends(operator)):
         row = service.get(id, who)
+        authorize_site_write(who, row["site_id"])
         if row["status"] != "open":
             return present(row, utcnow())
         change_body = IncidentChange(
@@ -290,7 +422,7 @@ def install_incidents(app, controller, user):
             assigned_to=row.get("assigned_to") or who.id,
             note=f"Kỹ sư {who.id} đã xác nhận tiếp nhận sự cố.",
         )
-        return service.change(id, change_body, who)
+        return redact(service.change(id, change_body, who))
 
     @app.post("/api/incidents/{id}/close")
     async def close_incident(id: str, body: dict = {}, who=Depends(operator)):
@@ -303,7 +435,7 @@ def install_incidents(app, controller, user):
             assigned_to=row.get("assigned_to") or who.id,
             note=note_text,
         )
-        return service.change(id, change_body, who)
+        return redact(service.change(id, change_body, who))
 
     @app.get("/api/incidents/export")
     async def export_incidents(
@@ -311,54 +443,49 @@ def install_incidents(app, controller, user):
         severity: Severity | None = None,
         status: Status | None = None,
         vendor: str = "",
+        q: str = Query(default="", max_length=200),
+        assigned_to: str = "",
+        unassigned: bool = False,
+        only_breached: bool = False,
+        source: str = "",
+        equipment_state: EquipmentState | None = None,
+        observed_from: date | None = None,
+        observed_to: date | None = None,
         who=Depends(user),
     ):
-        rows = visible(who, site_id)
-        if severity:
-            rows = [r for r in rows if r["severity"] == severity]
-        if status:
-            rows = [r for r in rows if r["status"] == status]
-        if vendor:
-            rows = [
-                r
-                for r in rows
-                if (r.get("vendor") or (store.get("site", r["site_id"]) or {}).get("vendor", "Deye")).lower()
-                == vendor.lower()
-            ]
-
-        output = io.StringIO()
-        writer = csv.writer(output)
-        writer.writerow(
-            [
-                "ID",
-                "Title",
-                "Site ID",
-                "Severity",
-                "Status",
-                "Vendor",
-                "Assigned To",
-                "Created At",
-                "Updated At",
-            ]
+        rows = filtered(
+            who,
+            utcnow(),
+            site_id,
+            q,
+            severity,
+            status,
+            vendor,
+            assigned_to,
+            unassigned,
+            only_breached,
+            source,
+            equipment_state,
+            observed_from,
+            observed_to,
         )
-        for r in rows:
-            v = r.get("vendor") or (store.get("site", r["site_id"]) or {}).get("vendor", "Deye")
-            writer.writerow(
-                [
-                    r.get("id"),
-                    r.get("title"),
-                    r.get("site_id"),
-                    r.get("severity"),
-                    r.get("status"),
-                    v,
-                    r.get("assigned_to", ""),
-                    r.get("created_at"),
-                    r.get("updated_at"),
-                ]
-            )
-        output.seek(0)
+        columns = {
+            "ID": "id",
+            "Title": "title",
+            "Site ID": "site_id",
+            "Severity": "severity",
+            "Status": "status",
+            "Vendor": "vendor",
+            "Assigned To": "assigned_to",
+            "Created At": "created_at",
+            "Updated At": "updated_at",
+        }
+        output = [
+            {label: vendor_for(r) if key == "vendor" else r.get(key, "") for label, key in columns.items()}
+            for r in rows
+        ]
         return PlainTextResponse(
-            output.getvalue(),
+            csv_text(output, list(columns)),
             media_type="text/csv",
             headers={"Content-Disposition": "attachment; filename=incidents_export.csv"},
         )
@@ -378,6 +505,7 @@ def install_incidents(app, controller, user):
     @app.post("/api/incident-policies")
     async def save_policy(body: SLAPolicy, who=Depends(configure)):
         site(body.site_id, who)
+        authorize_site_write(who, body.site_id)
         with store.transaction():
             old = store.get("incident_sla_policy", body.site_id)
             if body.revision != (old["revision"] if old else 0):
@@ -422,6 +550,7 @@ def install_incidents(app, controller, user):
 
     def save_playbook(id, body, who):
         site(body.site_id, who)
+        authorize_site_write(who, body.site_id)
         with store.transaction():
             old = store.get("incident_playbook", id)
             if old and old["site_id"] != body.site_id:

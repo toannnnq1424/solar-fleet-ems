@@ -112,3 +112,23 @@ def test_fleet_firmware_matrix_api(local):
     assert r.status_code == 200
     assert r.json()["total_devices"] == len(ctl.devices())
     assert "sha256_hash" not in r.text  # No fabricated image hash from a device id.
+
+
+def test_inventory_type_aliases_remain_scoped_and_do_not_unlock_controls(local):
+    client, ctl = local
+    original = ctl.device("sim-device")
+    for index, kind in enumerate(("BATTERY", "BATTERY_BANK", "METER", "SMART_METER", "LOGGER", "DATA_LOGGER")):
+        row = original.model_copy(update={"id": f"inventory-{index}", "type": kind})
+        ctl.store.put("device", row.id, row.model_dump(mode="json"))
+    headers = login(local, "viewer")
+    data = client.get("/api/fleet/devices-overview", headers=headers).json()
+    assert data["summary"]["by_type"]["batteries"] == 2
+    assert data["summary"]["by_type"]["meters"] == 2
+    assert data["summary"]["by_type"]["loggers"] == 2
+    topology = client.get("/api/fleet/topology-summary", headers=headers).json()
+    assert topology["total_bess_systems"] == 2
+    assert topology["total_smart_meters"] == 2
+    assert not ctl.store.commands()
+    other = login(local, "other")
+    assert client.get("/api/fleet/devices-overview", headers=other).json()["summary"]["by_type"]["batteries"] == 0
+    assert client.get("/api/fleet/topology-summary", headers=other).json()["total_bess_systems"] == 0

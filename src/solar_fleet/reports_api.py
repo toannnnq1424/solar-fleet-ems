@@ -6,17 +6,22 @@ import base64
 import csv
 import html
 import io
+import json
 import uuid
 from datetime import datetime, timedelta
 from typing import Literal
 
-from fastapi import Depends, HTTPException, Query, Response
+from fastapi import Depends, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from .analytics import workbook
+from .data_policy import CACHE_TTL
 from .domain import utcnow
 from .operational_views import OperationalViews, period_bounds
+from .report_costs import import_cost_snapshot
+from .security import authorize_site_write, require_session_principal
 from .telemetry import energy_ratios
+from .vendor_report_snapshot import vendor_snapshot
 
 
 class ReportGenerateForm(BaseModel):
@@ -29,6 +34,8 @@ class ReportGenerateForm(BaseModel):
     start: datetime | None = None
     end: datetime | None = None
     email_recipient: str | None = None
+    include_import_estimate: bool = False
+    data_basis: Literal['VERIFIED_MEASUREMENTS', 'VENDOR_REPORTED'] = 'VERIFIED_MEASUREMENTS'
 
 
 def install_reports(app, controller, operator, viewer):
@@ -118,6 +125,7 @@ def install_reports(app, controller, operator, viewer):
         ):
             kpis[key + "_trend_pct"] = None
         return {
+            "storage_mode": "LOCAL_ARCHIVE" if store.history_enabled else "VENDOR_ON_DEMAND",
             "period": period,
             "start": start.isoformat(),
             "end": end.isoformat(),
@@ -224,18 +232,33 @@ def install_reports(app, controller, operator, viewer):
         return {k: v for k, v in record.items() if k != "artifact_base64"}
 
     @app.post("/api/reports/generate", status_code=201)
-    async def generate_report(body: ReportGenerateForm, who=Depends(operator)):
+    async def generate_report(body: ReportGenerateForm, request: Request, who=Depends(operator)):
         if body.email_recipient:
             raise HTTPException(422, "email_delivery_not_configured")
         fmt = body.format.lower()
         if fmt not in {"csv", "excel", "html"}:
             raise HTTPException(422, "supported_formats_csv_excel_html")
-        sites = sites_for(who, body.site_id)
-        if not sites:
-            raise HTTPException(422, "empty_report_scope")
-        data = summary(sites, *bounds(sites, body.period, body.start, body.end), body.period)
+        with store.transaction():
+            require_session_principal(store, request.cookies.get("solar_session"), who)
+            sites = sites_for(who, body.site_id)
+            if not sites:
+                raise HTTPException(422, "empty_report_scope")
+            for site in sites:
+                authorize_site_write(who, site["id"])
+            if body.data_basis == 'VENDOR_REPORTED':
+                if not body.site_id or body.start is not None or body.end is not None or body.include_import_estimate:
+                    raise HTTPException(422, 'vendor_report_single_calendar_scope_required')
+                data, rows = vendor_snapshot(sites[0], controller.reported_station(body.site_id), body.period)
+                data['storage_mode'] = 'LOCAL_ARCHIVE' if store.history_enabled else 'VENDOR_ON_DEMAND'
+            else:
+                start, end = bounds(sites, body.period, body.start, body.end)
+                data = summary(sites, start, end, body.period)
+                data['data_basis'] = body.data_basis
+                if body.include_import_estimate:
+                    data["import_cost_snapshot"] = import_cost_snapshot(
+                        store, [s["id"] for s in sites], start, end)
         title = body.title or "SolarOne energy report"
-        rows = [
+        rows = rows if body.data_basis == 'VENDOR_REPORTED' else [
             {"Metric": name, "Value": data[key], "Unit": "kWh"}
             for name, key in (
                 ("PV Generation", "pv_generation_kwh"),
@@ -245,11 +268,31 @@ def install_reports(app, controller, operator, viewer):
                 ("Self Consumption", "self_consumption_kwh"),
             )
         ]
+        if body.include_import_estimate:
+            snapshot = data["import_cost_snapshot"]
+            rows.append({"Metric": "Import estimate disclaimer", "Value": snapshot["disclaimer"], "Unit": ""})
+            for site in snapshot["sites"]:
+                rows.extend([
+                    {"Metric": "Estimated import cost: " + site["site_id"],
+                     "Value": site["estimated_import_cost_vnd"], "Unit": "VND"},
+                    {"Metric": "Priced coverage: " + site["site_id"],
+                     "Value": site["priced_coverage"], "Unit": "ratio"},
+                ])
+            # One row per input/interval avoids spreadsheet cell-length truncation.
+            for site in snapshot["sites"]:
+                for key, value in site.items():
+                    for item in value if isinstance(value, list) else [value]:
+                        rows.append({"Metric": "Import provenance: " + site["site_id"] + " / " + key,
+                                     "Value": json.dumps(item, ensure_ascii=False, sort_keys=True), "Unit": "JSON"})
         if fmt == "csv":
             stream = io.StringIO(newline="")
             writer = csv.DictWriter(stream, fieldnames=["Metric", "Value", "Unit"])
             writer.writeheader()
-            writer.writerows(rows)
+            # Source labels can be user/vendor-controlled; CSV quoting alone
+            # does not prevent spreadsheet formulas. Excel uses inline strings.
+            writer.writerows({key: "'" + value if isinstance(value, str) and
+                value.lstrip().startswith(('=', '+', '-', '@')) else value
+                for key, value in row.items()} for row in rows)
             artifact, mime, extension = stream.getvalue().encode("utf-8-sig"), "text/csv", "csv"
         elif fmt == "excel":
             artifact = workbook(rows, ["Metric", "Value", "Unit"])
@@ -286,6 +329,7 @@ def install_reports(app, controller, operator, viewer):
             "site_ids": data["scope"]["site_ids"],
             "site_name": data["scope"]["site_name"],
             "report_type": body.report_type,
+            "data_basis": body.data_basis,
             "format": fmt.upper(),
             "status": "READY",
             "size_bytes": len(artifact),
@@ -297,7 +341,10 @@ def install_reports(app, controller, operator, viewer):
             "extension": extension,
             "artifact_base64": base64.b64encode(artifact).decode(),
         }
+        if not store.history_enabled:
+            record.update(storage="TEMPORARY", expires_at=(utcnow() + timedelta(seconds=CACHE_TTL)).isoformat())
         with store.transaction():
+            require_session_principal(store, request.cookies.get("solar_session"), who)
             store.put("report_archive", id, record)
             store.audit(
                 "report",

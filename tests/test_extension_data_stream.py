@@ -5,6 +5,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
+from cloud_fixture import cloud_latest
 from cryptography.fernet import Fernet
 from starlette.websockets import WebSocketDisconnect
 from test_workspaces import ORIGIN, login
@@ -134,8 +135,8 @@ def binding(local):
     c, ctl = local
     ctl.store.put(
         "binding",
-        "SIM-BIND",
-        {"id": "SIM-BIND", "device_id": "sim-device", "site_id": "sim-site", "telemetry_enabled": True},
+        "69967848e4a53e16df385645",
+        {"id": "69967848e4a53e16df385645", "device_id": "sim-device", "site_id": "sim-site", "telemetry_enabled": True},
     )
     sample = Sample(
         device_id="sim-device",
@@ -145,10 +146,9 @@ def binding(local):
         source=Source.CLOUD,
         source_timestamp=utcnow(),
         quality="UNVERIFIED",
-        binding_id="SIM-BIND",
+        binding_id="69967848e4a53e16df385645",
     )
-    ctl.store.put(
-        "latest", "sim-device", {"device_id": "sim-device", "samples": [sample.model_dump(mode="json")]}
+    cloud_latest(ctl.store, "sim-device", {"device_id": "sim-device", "samples": [sample.model_dump(mode="json")]}
     )
     return c, ctl
 
@@ -157,7 +157,7 @@ def draft():
     return {
         "device_id": "sim-device",
         "name": "Lab mapping",
-        "binding_id": "SIM-BIND",
+        "binding_id": "69967848e4a53e16df385645",
         "mappings": [
             {"source_key": "lab.power", "source_unit": "kW", "metric": "pv_w", "direction": "nonnegative"}
         ],
@@ -217,7 +217,7 @@ def test_mapping_scope_identity_and_binding_revocation(local):
     ctl.store.put("device", d["id"], d)
     assert c.post(path + "/simulate", json={}, headers=h).json()["error"] == "mapping_identity_changed"
     ctl.store.put(
-        "binding", "SIM-BIND", {"device_id": "sim-device", "site_id": "sim-site", "telemetry_enabled": False}
+        "binding", "69967848e4a53e16df385645", {"device_id": "sim-device", "site_id": "sim-site", "telemetry_enabled": False}
     )
     assert c.post("/api/mappings", json=draft(), headers=h).status_code == 409
 
@@ -303,6 +303,32 @@ def test_collection_interval_revision_and_scope(local):
     assert c.post("/api/collection/LAB", json=policy | {"interval_seconds": 1}, headers=h).status_code == 422
 
 
+@pytest.mark.parametrize('vendor,platform,minimum', [
+    ('GoodWe', 'sems_plus', 60), ('GoodWe', 'sems', 300), ('SIMULATOR', None, 120),
+])
+def test_collection_default_and_save_follow_selected_platform_floor(local, vendor, platform, minimum):
+    c, ctl = local
+    headers = login(local)
+    integration = {'id': 'TEST-CADENCE', 'name': 'Synthetic cadence', 'vendor': vendor,
+                   'platform': platform, 'enabled': False}
+    ctl.store.put('integration', integration['id'], integration)
+    response = c.get('/api/collection')
+    assert response.status_code == 200  # A60s default must not crash DTO validation.
+    row = next(r for r in response.json()['connections'] if r['integration_id'] == integration['id'])
+    assert row['minimum_interval_seconds'] == row['policy']['interval_seconds'] == minimum
+    assert ctl.store.get('collection_policy', integration['id']) is None  # GET does not save a default.
+    url = '/api/collection/' + integration['id']
+    assert c.post(url, headers=headers, json={'interval_seconds': minimum - 1}).status_code == 422
+    saved = c.post(url, headers=headers, json={'interval_seconds': minimum})
+    assert saved.status_code == 200 and saved.json()['revision'] == 1
+    assert c.post(url, headers=headers, json={'interval_seconds': minimum}).status_code == 409
+    config = ctl.store.get('integration', integration['id'])
+    at = utcnow()
+    ctl.store.put('integration_state', integration['id'], {'last_attempt': at.isoformat()})
+    assert not collection_due(ctl.store, config, at + timedelta(seconds=minimum - 1), minimum_interval=minimum)
+    assert collection_due(ctl.store, config, at + timedelta(seconds=minimum), minimum_interval=minimum)
+
+
 def test_events_scope_cursor_reset_and_transaction_rollback(local):
     c, ctl = local
     who = Principal(id="viewer", role=Role.VIEWER, site_ids=["sim-site"])
@@ -317,6 +343,32 @@ def test_events_scope_cursor_reset_and_transaction_rollback(local):
             raise ValueError()
     assert ctl.store.db.execute("SELECT COUNT(*) FROM ui_events").fetchone()[0] == count
     assert events_since(ctl.store, who, packet["cursor"] + 100)["type"] == "reset"
+
+
+def test_collection_invalidations_are_scoped_for_sve_and_goodwe(local):
+    _, ctl = local
+    store = ctl.store
+    accounts = {"sve": "SVE", "goodwe": "GoodWe"}
+    for account, vendor in accounts.items():
+        store.put("integration", account, {"id": account, "vendor": vendor, "enabled": True})
+        store.put("site", account, {"id": account, "vendor": vendor, "source": "VENDOR_CLOUD",
+                                    "integration_id": account})
+    store.put("site", "other-source", {"id": "other-source", "vendor": "SVE", "source": "MANUAL",
+                                      "integration_id": "sve"})
+    readers = {site: Principal(id=site, role=Role.VIEWER, site_ids=[site]) for site in
+               [*accounts, "other-source"]}
+    cursor = store.db.execute("SELECT MAX(seq) FROM ui_events").fetchone()[0]
+    for state in ("ERROR", "CONNECTED"):
+        for account in accounts:
+            store.put("integration_state", account, {"id": account, "state": state,
+                                                      "error": "private-status-reason" if state == "ERROR" else None})
+        for account in accounts:
+            assert events_since(store, readers[account], cursor)["changes"] == [
+                {"site_id": account, "topic": "collection"}
+            ]
+        packet = events_since(store, readers["other-source"], cursor)
+        assert packet["type"] == "heartbeat"
+        cursor = packet["cursor"]
 
 
 def test_websocket_auth_origin_scope_and_no_command_channel(local):
@@ -341,13 +393,22 @@ def test_websocket_auth_origin_scope_and_no_command_channel(local):
     assert ctl.store.commands() == []
 
 
-def test_websocket_revokes_existing_stream_after_session_deleted(local):
+@pytest.mark.parametrize("change", ["delete", "scope_aba", "permission_aba", "session_aba"])
+def test_websocket_revokes_existing_stream_after_session_deleted(local, change):
+    from test_security_revision_fences import security_aba
+
     c, ctl = local
     login(local, "viewer")
     with c.websocket_connect("ws://127.0.0.1:8765/api/stream", headers={"Origin": ORIGIN}) as ws:
         ws.receive_json()
         ws.receive_json()
-        ctl.store.db.execute("DELETE FROM sessions")
+        def revoke():
+            if change == "delete":
+                ctl.store.db.execute("DELETE FROM sessions")
+            else:
+                security_aba(ctl.store, "viewer", change)
+
+        c.portal.call(revoke)
         ws.send_text("ping")
         with pytest.raises(WebSocketDisconnect) as exc:
             ws.receive_json()

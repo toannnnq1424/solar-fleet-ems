@@ -15,6 +15,7 @@ from pydantic import Field, ValidationError, field_validator, model_validator
 
 from .domain import Device, DeviceIdentity, Model, Role, SafetyError, Sample, utcnow
 from .rules import RuleForm
+from .security import authorize_site_write, redact
 from .telemetry import discrepancy, refresh_quality, select_source
 from .workspaces import ScheduleForm, csv_text
 
@@ -201,9 +202,11 @@ class Handover(Model):
 def install_management(app, controller, user, admin):
     store = controller.store
 
-    def access(site_id, who):
+    def access(site_id, who, *, write=False):
         if not who.can_access(site_id):
             raise HTTPException(403, "site_access_denied")
+        if write:
+            authorize_site_write(who, site_id)
         row = store.get("site", site_id)
         if row is None:
             raise HTTPException(404, "site_not_found")
@@ -243,6 +246,8 @@ def install_management(app, controller, user, admin):
         }
         for agent in result["agent"]:
             agent.pop("token_hash", None)
+        for kind in ("maintenance_plan", "firmware_request"):
+            result[kind] = redact(result[kind])
         return result
 
     @app.post("/api/workbench/{kind}")
@@ -255,7 +260,7 @@ def install_management(app, controller, user, admin):
             data = MODELS[kind].model_validate(body.data)
         except ValidationError:
             raise SafetyError("management_fields_invalid") from None
-        site = access(data.site_id, who)
+        site = access(data.site_id, who, write=True)
         if kind == "tariff":
             try:
                 ZoneInfo(site.get("timezone") or "")
@@ -272,7 +277,7 @@ def install_management(app, controller, user, admin):
             if body.id and not old:
                 raise HTTPException(404)
             if old:
-                access(old["site_id"], who)
+                access(old["site_id"], who, write=True)
                 if old["site_id"] != data.site_id or old["revision"] != body.revision:
                     raise SafetyError("record_changed_reload")
             if kind in {"topology", "source_policy", "notification_policy"} and any(
@@ -296,7 +301,7 @@ def install_management(app, controller, user, admin):
                 row["delivery_state"] = "READY" if data.channel == "in_app" else "PROVIDER_REQUIRED"
             store.put(kind, row["id"], row)
             audit(kind + "_saved", row, who)
-        return row
+        return redact(row) if kind in {"maintenance_plan", "firmware_request"} else row
 
     @app.post("/api/workbench/{kind}/{id}/archive")
     async def archive(kind: str, id: str, body: Revision, who=Depends(operator)):
@@ -308,18 +313,18 @@ def install_management(app, controller, user, admin):
             row = store.get(kind, id)
             if not row:
                 raise HTTPException(404)
-            access(row["site_id"], who)
+            access(row["site_id"], who, write=True)
             if row["revision"] != body.revision:
                 raise SafetyError("record_changed_reload")
             row.update(archived=True, revision=row["revision"] + 1, updated_at=utcnow().isoformat())
             store.put(kind, id, row)
             audit(kind + "_archived", row, who)
-        return row
+        return redact(row) if kind in {"maintenance_plan", "firmware_request"} else row
 
     @app.post("/api/assets", status_code=201)
     async def register_asset(body: Asset, who=Depends(operator)):
         technical(who)
-        access(body.site_id, who)
+        access(body.site_id, who, write=True)
         # A manual asset cannot replace a discovered device or create a second physical command queue.
         if any(
             d["identity"]["vendor"].casefold() == body.vendor.casefold() and d["vendor_id"] == body.serial
@@ -379,12 +384,12 @@ def install_management(app, controller, user, admin):
             data = ScheduleForm.model_validate(body.data)
         except ValidationError:
             raise SafetyError("schedule_invalid") from None
-        access(data.site_id, who)
+        access(data.site_id, who, write=True)
         with store.transaction():
             old = store.get("schedule", id)
             if not old:
                 raise HTTPException(404)
-            access(old["site_id"], who)
+            access(old["site_id"], who, write=True)
             if old["site_id"] != data.site_id or old.get("revision", 1) != body.revision:
                 raise SafetyError("record_changed_reload")
             store.put("schedule_version", id + ":" + str(old.get("revision", 1)), old)
@@ -413,7 +418,7 @@ def install_management(app, controller, user, admin):
             data = RuleForm.model_validate(body.data)
         except ValidationError:
             raise SafetyError("rule_invalid") from None
-        access(data.site_id, who)
+        access(data.site_id, who, write=True)
         for item in [*data.conditions, *data.actions]:
             scoped_device(item.device_id, data.site_id)
         for action in data.actions:
@@ -422,7 +427,7 @@ def install_management(app, controller, user, admin):
             old = store.get("rule", id)
             if not old:
                 raise HTTPException(404)
-            access(old["site_id"], who)
+            access(old["site_id"], who, write=True)
             if old["site_id"] != data.site_id or old.get("revision", 1) != body.revision:
                 raise SafetyError("record_changed_reload")
             monitor = store.get("rule_monitor", id)
@@ -559,7 +564,7 @@ def install_management(app, controller, user, admin):
     @app.post("/api/handovers", status_code=201)
     async def record_handover(body: Handover, who=Depends(operator)):
         technical(who)
-        access(body.site_id, who)
+        access(body.site_id, who, write=True)
         status = await handover_status(body.site_id, who)
         if not status["ready"] or not body.acknowledgement:
             raise SafetyError("handover_checks_incomplete")
@@ -645,7 +650,7 @@ def install_management(app, controller, user, admin):
         row = store.get("notification", id)
         if not row:
             raise HTTPException(404)
-        access(row["site_id"], who)
+        access(row["site_id"], who, write=True)
         with store.transaction():
             row = store.get("notification", id)
             row["read_by"] = sorted(set(row.get("read_by", []) + [who.id]))

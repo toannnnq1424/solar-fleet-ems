@@ -20,6 +20,7 @@ from solar_fleet.model_library import (
     get_profile,
     native_label,
     plan,
+    profile_summaries,
     profiles,
 )
 
@@ -54,7 +55,7 @@ def reading(address, value, function=4):
 
 
 def test_catalog_is_model_specific_and_not_a_write_registry():
-    data = profiles()
+    data = [profile for profile in profiles() if not profile.collection_model]
     assert len(data) == 41
     assert sum(len(p.fields) for p in data) == 3145
     assert sum(f.decode is not None for p in data for f in p.fields) == 913
@@ -74,6 +75,9 @@ def test_profile_revision_pin_and_copy_isolation():
         get_profile(profile.id, "a" * 64)
     profile.fields.clear()
     assert get_profile(profile.id).fields
+    summary = profile_summaries("SEC3000C")[0]
+    summary["models"].clear()
+    assert profile_summaries("SEC3000C")[0]["models"] == ["SEC3000C"]
 
 
 @pytest.mark.parametrize(
@@ -265,7 +269,7 @@ def test_model_library_api_is_offline_authenticated_and_revision_bound(local):
     assert client.get("/api/model-library").status_code == 401
     headers = login(local, "viewer")
     result = client.get("/api/model-library?q=GoodWe").json()
-    assert result["count"] == 2
+    assert result["count"] == 3
     profile = get_profile("glance-solis-rhi-s6-hybrid")
     url = f"/api/model-library/{profile.id}"
     body = {"profile_digest": profile.profile_digest, "field_ids": ["powerkw"]}
@@ -304,3 +308,79 @@ def test_configuration_validation_respects_agent_scope_and_revocation(local):
     assert client.post(url, json=config, headers=headers).status_code == 409
     result = client.post(url, json=config | {"token": "SIM-SECRET-MUST-NOT-ECHO"}, headers=headers)
     assert result.status_code == 422 and "SIM-SECRET" not in result.text
+
+
+def sec3000c_config(**changes):
+    profile = get_profile("goodwe-sec3000c-v06")
+    return configured(profile_id=profile.id, profile_digest=profile.profile_digest, field_ids=["pv_power", "ess_power"],
+                      logger_model="SEC3000C", unit_id=0, **changes)
+
+
+def test_sec3000c_setting_baselines_use_documented_read_registers_and_units():
+    profile = get_profile("goodwe-sec3000c-v06")
+    fields = ["pv_regulation_target", "ess_regulation_target", "combined_regulation_target",
+              "control_mode", "ess_reactive_power"]
+    assert len(profile.fields) == 16
+    assert [(block.function, block.address, block.count) for block in plan(profile, fields).blocks] == [
+        (3, 20013, 2), (3, 25015, 2), (3, 25102, 2), (3, 25302, 2), (3, 25401, 1),
+    ]
+    result = decode(profile, fields, [
+        reading(address, value, function=3) for address, value in {
+            20013: 0, 20014: 125, 25102: 65535, 25103: 64536, 25302: 0, 25303: 1000,
+            25401: 0, 25015: 0, 25016: 2000,
+        }.items()
+    ])
+    assert [(row["value"], row["unit"]) for row in result] == [
+        (12.5, "kW"), (-1, "kW"), (1, "kW"), (0, None), (2, None),
+    ]
+
+
+@pytest.mark.parametrize("changes", [
+    {"unit_id": 1}, {"logger_model": "SEC3000"}, {"transport": "solarman_v5", "logger_serial": 123},
+])
+def test_vendor_model_rejects_incompatible_collection_config(changes):
+    config = sec3000c_config().model_dump() | changes
+    with pytest.raises(ValidationError, match="model_transport_identity_mismatch"):
+        ModelCollectionProfile.model_validate(config)
+    with pytest.raises(ValidationError, match="unit_zero_requires_explicit_model_profile"):
+        configured(unit_id=0)
+
+
+def test_sec3000c_reads_scoped_system_values_and_shows_them_in_device_details(local):
+    client, ctl = local
+    agent, headers = enroll(local)
+    config = sec3000c_config(agent_id=agent["id"])
+    assert client.post("/api/local-collection/model/validate", headers=headers,
+                       json=config.model_dump()).json()["detail"] == "collection_model_target_mismatch"
+
+    device = ctl.store.get("device", config.device_id)
+    device["identity"].update(vendor="GoodWe", model="SEC3000C")
+    device["type"] = "DATA_LOGGER"
+    ctl.store.put("device", device["id"], device)
+    valid = client.post("/api/local-collection/model/validate", headers=headers, json=config.model_dump())
+    assert valid.status_code == 200 and valid.json()["write_enabled"] is False
+    assert valid.json()["connection_tested"] is False
+    assert client.get("/api/devices/" + device["id"], headers=headers).json()["local_model_agent_bound"] is True
+
+    sock = FakeSocket(tcp_response(unit=0, function=3, data=b"\x00\x00\x00\x00")
+                      + tcp_response(tx=2, unit=0, function=3, data=b"\xff\xff\xfb\x2e"))
+    points = collect_model(config, factory=lambda value: ModbusTcpReader(value, connector=lambda *_, **__: sock))
+    assert sock.closed
+    frames = [struct.unpack(">HHHBBHH", request) for request in sock.sent]
+    assert frames == [(1, 0, 6, 0, 3, 20025, 2), (2, 0, 6, 0, 3, 25011, 2)]
+    assert [point["value"] for point in points] == [0, -1.234]
+
+    client.cookies.clear()
+    result = client.post("/api/agent/inbox", headers={"Authorization": "Bearer " + agent["token"]},
+        json={"agent_id": agent["id"], "sequence": 1, "version": "TEST", "points": points})
+    assert result.status_code == 200 and result.json()["accepted"]
+    login(local, "viewer")
+    readings = client.get("/api/devices/" + device["id"]).json()["local_model_readings"]
+    assert {row["field_id"]: row["value"] for row in readings} == {"pv_power": 0, "ess_power": -1.234}
+    assert {row["source_id"] for row in readings} == {"GOODWE_SEC3000C_MODBUS_V06"}
+    assert {row["agent_id"] for row in readings} == {agent["id"]}
+    assert not ctl.store.commands()
+    ctl.store.put("agent", agent["id"], {**ctl.store.get("agent", agent["id"]), "enabled": False})
+    detail = client.get("/api/devices/" + device["id"]).json()
+    assert detail["local_model_readings"] == []
+    assert detail["local_model_agent_bound"] is False

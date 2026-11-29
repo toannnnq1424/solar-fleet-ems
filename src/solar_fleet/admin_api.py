@@ -21,11 +21,12 @@ import math
 import urllib.parse
 from datetime import datetime, timezone
 
-from fastapi import Depends, HTTPException, Query, Response
+from fastapi import Depends, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .domain import Role
+from .operational_views import OperationalViews
 
 
 def utcnow() -> datetime:
@@ -192,6 +193,7 @@ class OnboardCompleteRequest(BaseModel):
 
 def install_admin_api(app, controller, user_dep, admin_dep, account_services):
     store = controller.store
+    views = OperationalViews(controller)
 
     @app.get("/api/admin/summary")
     async def get_admin_summary(who=Depends(admin_dep)):
@@ -384,7 +386,8 @@ def install_admin_api(app, controller, user_dep, admin_dep, account_services):
         result = await account_services["overview"](who)
         rows = []
         for record in result["accounts"]:
-            state, diagnostic = record.get("status") or {}, record.get("diagnostic") or {}
+            connection = views.connection(record["id"])
+            diagnostic = record.get("diagnostic") or {}
             rows.append(
                 {
                     "id": record["id"],
@@ -396,13 +399,14 @@ def install_admin_api(app, controller, user_dep, admin_dep, account_services):
                     "account_mask": record["account"],
                     "scope": "READ_ONLY",
                     "mode": "cloud",
-                    "status": state.get("status", "UNKNOWN"),
+                    "status": connection["state"],
+                    "connection": connection,
                     "token_status": "UNKNOWN",
                     "token_valid": None,
                     "token_expiry": None,
                     "plants_count": record["plant_count"],
-                    "last_sync": state.get("last_success"),
-                    "sync_status": state.get("status", "UNKNOWN"),
+                    "last_sync": connection["last_success"],
+                    "sync_status": connection["state"],
                     "diagnostic": diagnostic,
                 }
             )
@@ -410,15 +414,15 @@ def install_admin_api(app, controller, user_dep, admin_dep, account_services):
             "accounts": rows,
             "items": rows,
             "total": len(rows),
-            "total_connected": sum(r["status"] == "HEALTHY" for r in rows),
+            "total_connected": sum(r["status"] in {"CONNECTED", "PILOT_CAPACITY_EXCEEDED"} for r in rows),
             "certificates_count": result["certificates"]["count"],
             "api_keys_count": result["active_keys"],
             "vault_state": result["vault"]["state"],
         }
 
     @app.post("/api/admin/cloud-accounts/check")
-    async def check_cloud_account(body: dict, who=Depends(admin_dep)):
-        result = await account_services["check"](str(body.get("account_id", "")), who)
+    async def check_cloud_account(body: dict, request: Request, who=Depends(admin_dep)):
+        result = await account_services["check"](str(body.get("account_id", "")), request, who)
         return {
             **result,
             "success": result["state"] == "PASS",

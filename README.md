@@ -27,6 +27,22 @@ Trên Linux/macOS, tạo môi trường bằng `python3.12 -m venv .venv`, thay 
 
 Controller chạy một process, mặc định chỉ lắng nghe `127.0.0.1:8765`. Dữ liệu mặc định ở `data/`, dùng SQLite WAL. Không chạy đồng thời nhiều controller trên cùng thư mục dữ liệu.
 
+### Chạy liên tục trên máy Mac đang phát triển
+
+Máy đã cấu hình LaunchAgent `local.solarone.controller` chạy SolarOne khi đăng nhập macOS và sau khi thoát Codex. Dịch vụ dùng cùng cơ sở dữ liệu, chỉ nghe trên loopback và tắt đường gửi lệnh thiết bị. Sau thay đổi backend, nạp lại cùng dịch vụ bằng:
+
+```sh
+launchctl kickstart -k "gui/$(id -u)/local.solarone.controller"
+```
+
+### Quên mật khẩu đăng nhập cục bộ
+
+Dùng Terminal trên máy chạy SolarOne. Dừng controller, rồi chạy
+`solar-fleet --data-dir data reset-password <tên-tài-khoản>` với môi trường Python của ứng dụng.
+Nhập mật khẩu mới hai lần ở ô nhập ẩn, sau đó chạy lại `serve` với cùng thư mục dữ liệu.
+Lệnh thay bản băm scrypt và thu hồi phiên của tài khoản đang bật đã chọn trong cùng giao dịch.
+Tài khoản và quyền hiện có được giữ. Nhật ký ghi sự kiện đặt lại mật khẩu.
+
 ## Kết nối hãng và Bluesun
 
 Vào **Cài đặt & Hãng → Kết nối hãng**. Chọn đúng platform/vùng/tài khoản; lưu thông tin được cấp rồi kiểm tra truy cập và đồng bộ. Credentials được mã hóa tại controller, không lưu trong localStorage. Chưa kết nối thì fleet trống.
@@ -90,6 +106,19 @@ Mọi lệnh vật lý đi qua cùng command engine. Form chỉ có thể gửi 
 
 ## Quản lý tài khoản và dữ liệu
 
+Chế độ cài mới là **đọc dữ liệu hãng theo nhu cầu**: số liệu hiện tại vẫn cập nhật
+theo nhịp thu thập; không ghi kho lịch sử/payload nền. Bản xem tạm dùng chung tối đa
+16 MiB RAM,256 mục, hết hạn sau10 phút; khởi động lại sẽ mất. Lịch sử hãng được tải
+khi chọn ngày trong phạm vi adapter hỗ trợ. Không có lịch sử ngoại tuyến; các bài
+phân tích cần lịch sử cục bộ có thể thiếu dữ liệu. Tài khoản, kết nối, cấu hình và
+nhật ký lệnh vẫn lưu trên đĩa. Báo cáo tạo ở chế độ này cũng là bản tạm.
+
+Kho cũ không tự bị xóa khi nâng cấp. Nếu chủ sở hữu đã xác nhận xóa vĩnh viễn dữ
+liệu thu thập, dừng controller rồi chạy `solar-fleet --data-dir ./data use-vendor-data
+--confirm-delete-collected-data`. Lệnh giữ auth/config/nhật ký lệnh, xóa đúng các
+bảng lịch sử và bộ nhớ đệm báo cáo, thu nhỏ SQLite/WAL và kiểm tính toàn vẹn. Không
+tạo bản sao toàn DB; cần tự xuất dữ liệu muốn giữ trước khi dùng lệnh này.
+
 Chạy khi controller đã dừng:
 
 ```powershell
@@ -104,6 +133,12 @@ Chạy khi controller đã dừng:
 Lệnh có kết quả không xác định phải qua reconciliation; không tự gửi lại hoặc sửa database để bỏ khóa. Rollback cũng là lệnh vật lý, không được coi luôn thành công.
 
 Collector tùy chọn: `python -m pip install -c constraints.txt -e ".[local-solarman]"`. [Hướng dẫn local collector](docs/bluesun-integration.md#local-route) mô tả reviewed profile, spool và flush. Cloud/UI không cần extra này. Đây chưa phải bộ cài Site Agent production.
+
+GoodWe local có extra riêng `python -m pip install -e ".[local-goodwe]"`
+(ghim `goodwe==0.4.10`). Chỉ dùng với địa chỉ local được cấu hình rõ; driver
+chọn họ ET/ES/DT qua interface đọc chung. Không có thư viện hoặc không đọc được
+số đo thì không báo dữ liệu thời gian thực. Extra này không mở điều khiển và
+không thay API SEMS+; xem [phạm vi và kiểm chứng](docs/evidence/goodwe-legacy-reuse-2026-10-18.md).
 
 ## Kiểm tra và đóng gói
 
